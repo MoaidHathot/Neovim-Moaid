@@ -4,8 +4,7 @@
   },
   "dependencies": {
     "autoDownload": true,
-    "portableDirectory": "%LOCALAPPDATA%\\Zakira.Replay\\portable",
-    "ytDlpPath": "C:\\Users\\moaid\\AppData\\Local\\Programs\\Python\\Python312\\Scripts\\yt-dlp.exe"
+    "portableDirectory": "%LOCALAPPDATA%\\Zakira.Replay\\portable"
   },
   "search": {
     "onnx": {
