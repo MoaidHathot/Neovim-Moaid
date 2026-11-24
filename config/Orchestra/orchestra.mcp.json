@@ -1,6 +1,19 @@
 {
 	"mcps": [
 		{
+			"name": "workiq",
+			"type": "Remote",
+			"endpoint": "https://workiq.svc.cloud.microsoft/mcp",
+			"auth": {
+				"type": "entra",
+				"clientId": "ba081686-5d24-4bc6-a0d6-d034ecffed87",
+				"tenantId": "${CORP_TENANT_ID}",
+				"redirectUri": "http://localhost:12798/",
+				"scopes": ["fdcc1f02-fc51-4226-8753-f668596af7f7/WorkIQAgent.Ask"]
+			},
+			"allowedTools": ["ask", "retrieve"]
+		},
+		{
 			"name": "calendar",
 			"type": "Remote",
 			"endpoint": "http://localhost:5113/mcp/calendar"
@@ -79,16 +92,6 @@
 				"PowerReview",
 				"--",
 				"mcp"
-			]
-		},
-		{
-			"name": "debug-mcp",
-			"type": "local",
-			"command": "dotnet",
-			"arguments": [
-				"run",
-				"--file",
-				"${XDG_CONFIG_HOME}/../../Orchestra/playground/mcp/McpDebug.cs"
 			]
 		},
 		{
