@@ -134,6 +134,7 @@
 		{
       "name": "teams",
 			"type": "local",
+      "connectOnFirstUse": true,
       "command": "dnx",
       "arguments": [
         "McpProxy.Samples.Teams.Mcp",

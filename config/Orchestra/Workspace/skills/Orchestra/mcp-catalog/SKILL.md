@@ -165,9 +165,10 @@ steps:
 ## `teams` — Microsoft Teams (local stdio)
 
 **Pre-registered and independently authenticated.** `teams` is a **local stdio** MCP (`McpProxy.Samples.Teams.Mcp` via `dnx`)
-registered in `orchestra.mcp.json`. It uses `user-auth` against
-`${CORP_TENANT_ID}` / `${VSCODE_CLIENT_ID}` with a deferred connection, so
-the first step that touches it in a new session triggers auth. Reference it
+registered with `connectOnFirstUse` in `orchestra.mcp.json` (Orchestra 0.17.2+).
+The host only launches the adapter when its route is used. It retains its own
+`user-auth`, message credential checks and cache; a Teams step can still prompt
+for sign-in outside the hosted inbox. Reference it
 by name only — do **NOT** add a top-level `mcps:` entry.
 
 **Use for:** dedicated Microsoft Teams tooling — chat messages, channel
