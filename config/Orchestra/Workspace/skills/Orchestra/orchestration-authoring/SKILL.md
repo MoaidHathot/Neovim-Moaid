@@ -525,6 +525,20 @@ Makes an HTTP request, captures response body.
 | `contentType` | string | No | `"application/json"` |
 | `maxOutputBytes` | int | No | 10485760 (10 MiB); 0 = no cap |
 
+### Decision Step (type: "Decision")
+
+For classification or scoring, use one sessionless Copilot request with shared `context` and named `questions`. Its default model is `microsoft-decision-1` (observed upstream: `microsoft-decision-1.1`), independent of Prompt defaults. Do not put a decision model in a Prompt step. Use `contextFormat: json` for an upstream JSON object or array of objects.
+
+```yaml
+- name: classify
+  type: Decision
+  context: "{{param.ticket}}"
+  questions:
+    - { name: refund, kind: boolean, instructions: "Is a refund requested?", threshold: 0.85 }
+```
+
+Branch with `when: "{{classify.output.answers.refund.value}}"`. `choice` takes 2–10 `{value, description}` options; `score` takes 2–10 ordered `{label, description}` levels and optional `range: {min, max}`. Read the raw probability/score as well as `value`. See [the full schema reference](references/full-schema-reference.md#decision-step) for the output shapes.
+
 ### Transform Step (type: "Transform")
 
 Pure string interpolation (no LLM, no I/O).
@@ -621,7 +635,7 @@ Invokes another registered orchestration. Use this when a flow should delegate t
 
 `parameters` maps child input names to values. Values support template expressions and are passed as strings at runtime.
 
-`inputHandlerPrompt` can reshape child parameters before launch. It must return a JSON object mapping parameter names to string values. If handler parsing fails, runtime falls back to the original parameters, so use Script validation for hard guarantees.
+`inputHandlerPrompt` can reshape child parameters inside the child's run scope, before its steps execute. It must return a JSON object mapping parameter names to string values. If handler parsing fails, runtime falls back to the original parameters, so use Script validation for hard guarantees. Cancellation interrupts the handler and propagates to the run.
 
 #### Fan-Out (`forEach`)
 
@@ -631,6 +645,8 @@ Invokes another registered orchestration. Use this when a flow should delegate t
 - `forEachPath` extracts the array when the template resolves to an *object* rather than an array. If a prior step emits `{"meetingsToProcess":[...]}`, set `forEachPath: meetingsToProcess`.
 - `maxConcurrency` caps parallel children; it is honored in `sync` mode only. Default is unbounded.
 - `continueOnItemFailure` defaults to `true`: the step succeeds even when some children fail, and the rollup carries per-item status. Set it to `false` to fail the step on any failed child.
+- `inputHandlerPrompt` applies separately to each child, using that item's payload plus the static `parameters`. The handler executes inside that child's provider scope.
+- Rollup entries retain input order even when children finish out of order. A bounded fan-out schedules only `maxConcurrency` workers. Caller cancellation stops queued launches and cancels the parent step, regardless of `continueOnItemFailure`.
 
 ```yaml
   - name: process-each-meeting
@@ -644,7 +660,7 @@ Invokes another registered orchestration. Use this when a flow should delegate t
     continueOnItemFailure: true
 ```
 
-To fan out over something that is *not* a child orchestration, generate the array in an earlier step and wrap the per-item work in its own orchestration. There is no `forEach` on `Prompt`, `Command`, `Script`, `Http`, `Transform`, or `Approval` steps.
+To fan out over something that is *not* a child orchestration, generate the array in an earlier step and wrap the per-item work in its own orchestration. Only `Orchestration` steps have `forEach`.
 
 **Drill-in template bindings.** For every step whose `type` is `Orchestration`, dependants can read the child run's per-step data via these template accessors. The data is populated on every terminal branch (success, failure, cancellation) and is in-process / untruncated — no MCP round-trip needed.
 
@@ -727,6 +743,18 @@ Differences from the declarative `Approval` step:
 
 Both paths emit the `step.awaitingInput` hook event with the same payload structure, both persist a `PendingInputRecord`, and both route through `POST /api/orchestrations/{name}/runs/{runId}/respond?step={stepName}`.
 
+## Portal workspace tools
+
+The Portal host provides three read-only opt-in engine capabilities through `enableTools`:
+`validate_orchestration`, `inspect_configuration`, and `validate_configuration`. Their callable
+names are `orchestra_validate_orchestration`, `orchestra_inspect_configuration`, and
+`orchestra_validate_configuration`. They support the bundled Portal assistants; other embedded
+hosts must register the corresponding tools to offer them. Validation tools accept a `content`
+string containing the complete proposed JSON/YAML document (or settings update). Inspection
+returns safe configuration, its revision, registered workflow names, and integration names.
+The normal workspace API performs the final deterministic validation and save. Provider
+sign-in and credentials belong in Portal Settings, not generated orchestration files.
+
 ## Loop Configuration (Checker Pattern)
 
 A Prompt step with `loop` acts as a checker for iterative refinement.
@@ -737,7 +765,9 @@ A Prompt step with `loop` acts as a checker for iterative refinement.
 | `maxIterations` | int (1-10) | Yes |
 | `exitPattern` | string | Yes |
 
-The checker evaluates the target's output. If `exitPattern` is NOT found (case-insensitive), the target re-runs with checker feedback. Repeats up to `maxIterations`.
+The checker evaluates the target's output. The target must be a Prompt step listed directly in the checker's `dependsOn`. If `exitPattern` is NOT found (case-insensitive), the target re-runs with checker feedback. Repeats up to `maxIterations`. Invalid targets, iteration limits, and empty exit patterns are rejected before execution.
+
+Each target/checker iteration honors the step's retry policy, per-attempt timeout, and the run's `maxConcurrency` limit. Retry back-off releases its slot, and target retries retain the checker feedback. Iterations emit normal completion events and step hooks, with separate history records. A failed target blocks the checker's dependents; `onStepFailure: stop` and `orchestra_complete` also apply to iteration results. Downstream steps wait for the entire checker loop to settle.
 
 **Three traps, all of which fail silently:**
 

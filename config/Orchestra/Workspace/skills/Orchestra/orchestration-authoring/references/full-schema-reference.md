@@ -13,6 +13,7 @@ This is the complete property-level reference for every field, step type, trigge
   - [Base Step Properties](#base-step-properties)
   - [Prompt Step](#prompt-step)
   - [Http Step](#http-step)
+  - [Decision Step](#decision-step)
   - [Transform Step](#transform-step)
   - [Command Step](#command-step)
   - [Script Step](#script-step)
@@ -286,7 +287,7 @@ These properties are shared by **all** step types.
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `name` | `string` | **Yes** | -- | Unique name within the orchestration. Used to reference this step in `dependsOn` and template expressions. |
-| `type` | `string` | **Yes** | -- | Step type. One of: `"Prompt"`, `"Http"`, `"Transform"`, `"Command"`, `"Script"`, `"Orchestration"`, `"Approval"` (case-insensitive). |
+| `type` | `string` | **Yes** | -- | Step type. One of: `"Prompt"`, `"Decision"`, `"Http"`, `"Transform"`, `"Command"`, `"Script"`, `"Orchestration"`, `"Approval"` (case-insensitive). |
 | `dependsOn` | `string[]` | No | `[]` | Names of steps that must complete before this step runs. Defines the DAG edges. |
 | `parameters` | `string[]` or `object` | No | `[]` | For most step types, parameter names this step expects. For Orchestration steps, child parameter values keyed by child input name. |
 | `enabled` | `bool` | No | `true` | When `false`, the step is skipped during execution (recorded as an empty success; dependents see `""`). Static switch. |
@@ -527,6 +528,18 @@ Makes an HTTP request and captures the response body as output. No LLM is involv
 
 ---
 
+### Decision Step
+
+`type: Decision` batches 1–32 named questions about the same evidence. `context` is a required template string; optional `contextFormat` is `text` (default) or `json` (object or array of objects). `model` defaults to `microsoft-decision-1` and `provider` is `copilot`. Chat defaults do not apply.
+
+Each item in `questions` has a unique `name`, `kind` and `instructions`:
+
+- `boolean`: optional `whenTrue`, `whenFalse` and `threshold` (default 0.5). Answer: `probability`, `threshold`, Boolean `value`.
+- `choice`: `options` is an array of 2–10 `{value, description}` objects. Answer: selected `value`, `tied`, `confidence`, `probabilities` by value.
+- `score`: `levels` is an ordered array of 2–10 `{label, description}` objects. Answer: `level`, raw expected zero-based `score`, `confidence`, `probabilities` by label, and numeric `value`. Optional `range: {min, max}` rescales `value`.
+
+Read `{{stepName.output.answers.questionName.value}}` or branch on the answer's `kind` (`refused` has no value). `model`, optional `upstreamModel`, `latencyMs`, and optional `usage` are siblings of `answers` in the output.
+
 ### Transform Step
 
 **Type value:** `"Transform"`
@@ -650,12 +663,13 @@ If an Orchestration step input handler returns invalid JSON or an empty object, 
 
 Pauses the orchestration and waits for human input. The step persists a `PendingInputRecord` to disk under `{DataPath}/pending/{orchestrationName}/{runId}/{stepName}.json`, transitions to `ExecutionStatus.AwaitingInput`, fires the `step.awaitingInput` hook event, and blocks until a user responds via the host's HumanInput API.
 
-The user's response (`reply` or `choice`, with `reply` winning when both are supplied) becomes the step's content via `{{stepName.output}}`. Approval steps survive host restarts: the persisted record is preserved across process bounces, and on resume the step re-attaches to the still-outstanding wait.
+The user's response (`reply` or `choice`, with `reply` winning when both are supplied) becomes the step's content via `{{stepName.output}}`. Set `preferChoice: true` when downstream conditions must branch on the choice even if the user also adds a comment; the complete response is still retained for audit. Approval steps survive host restarts: the persisted record is preserved across process bounces, and on resume the step re-attaches to the still-outstanding wait.
 
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `prompt` | `string` | **Yes** | -- | Human-readable prompt presented to the user. Supports template expressions resolved at execution time (e.g., `{{param.x}}`, `{{vars.x}}`, `{{stepName.output}}`). |
 | `choices` | `string[]` | No | `[]` | Allowed responses. When non-empty, the response endpoint validates that the supplied `choice` is one of these (case-insensitive). When empty, free-form replies are accepted. |
+| `preferChoice` | `bool` | No | `false` | Export the selected choice even when a comment/reply accompanies it. Useful for choice-based branches; the complete response remains in the audit record. |
 | `timeoutSeconds` | `int` | No | `null` | Per-step timeout. When elapsed without a response, behavior is governed by `onTimeout`. When null, the wait runs indefinitely (subject to the orchestration timeout, which by default pauses during waits per `pauseTimeoutDuringWait`). |
 | `onTimeout` | `string` | No | `"fail"` | Behavior when `timeoutSeconds` fires. One of: `"fail"` (mark step Failed with `ErrorCategory.Timeout`), `"defaultResponse"` (use `defaultResponse` as the answer and continue), `"cancel"` (cancel the entire orchestration). |
 | `defaultResponse` | `string` | No | `null` | Required when `onTimeout: "defaultResponse"`. The fallback content used as the step's output. |
@@ -726,11 +740,13 @@ A loop (or "checker") pattern allows a Prompt step to iteratively refine the out
 
 | Property | Type | Required | Default | Description |
 |---|---|---|---|---|
-| `target` | `string` | **Yes** | -- | Name of the step to re-run when the exit condition is not met. Must be a dependency of the checker step. |
+| `target` | `string` | **Yes** | -- | Name of the Prompt step to re-run when the exit condition is not met. Must be a direct dependency of the checker step. |
 | `maxIterations` | `int` | **Yes** | -- | Maximum number of loop iterations (1-10). |
 | `exitPattern` | `string` | **Yes** | -- | Case-insensitive string to search for in the checker's output. When found, the loop exits. |
 
 The checker evaluates the target's output. If `exitPattern` is NOT found (case-insensitive), the target re-runs with checker feedback. Repeats up to `maxIterations`.
+
+Iterations use the ordinary step execution policies: retries (including feedback on target retries), per-attempt timeouts, and the orchestration's concurrency cap. Each iteration publishes completion events, step hooks, and its own history record. Failed target revisions block the checker's dependents. Fail-fast and early-completion signals are honored from either the target or the checker. Dependents start only after the checker loop has settled. Reaching `maxIterations` with successful calls still returns the last output.
 
 ---
 
@@ -934,7 +950,7 @@ Runtime file-writing steps should receive absolute paths. Build paths relative t
 ## Enums Reference
 
 ### Step Types
-`Prompt`, `Http`, `Transform`, `Command`, `Script`, `Orchestration`, `Approval` (case-insensitive)
+`Prompt`, `Decision`, `Http`, `Transform`, `Command`, `Script`, `Orchestration`, `Approval` (case-insensitive)
 
 ### System Prompt Mode
 `Append` (adds to SDK built-in prompts), `Replace` (removes SDK built-in prompts), `Customize` (selectively override individual sections)
