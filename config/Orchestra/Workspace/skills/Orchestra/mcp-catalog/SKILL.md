@@ -32,7 +32,7 @@ If a name is not in this catalog, it is not registered — do not fabricate.
 
 | Intended capability | Use this MCP |
 |---|---|
-| Microsoft 365 calendar (events, attendees, scheduling) | `calendar` or `workiq` |
+| Microsoft 365 calendar (existing events, attendees, time windows) | `calendar` or `workiq` |
 | Microsoft 365 mail (Outlook) | `mail` to search or read messages; `workiq` for cross-source search |
 | Microsoft Teams chats / channel messages / meeting transcripts | `teams` or `workiq` |
 | Microsoft 365 People / contact lookup / "about me" | `me` or `workiq` |
@@ -101,11 +101,12 @@ Reference the name from a Prompt step. The operator’s inbox shows the exact al
 **Auth note:** Work IQ and all four focused MCPs use `auth.approvalInbox`. A step can
 declare `mcpPurpose` to explain its request. Microsoft sign-in starts only when the
 operator chooses **Sign in**. Tool approval is a separate inbox decision.
+The focused mail and calendar lists above do not include sending mail or changing events.
 
 ### `calendar`
 
-**Use for:** listing and inspecting calendar events, attendees, organizers,
-free/busy, scheduling helpers, time-window searches.
+**Use for:** listing calendar events within time windows and inspecting their attendees,
+organizers, and time-zone settings.
 **Do not use for:** mail or Teams operations — pick the matching focused
 MCP, or `workiq`.
 **Step-level reference:**
