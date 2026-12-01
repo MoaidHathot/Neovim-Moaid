@@ -33,7 +33,7 @@ If a name is not in this catalog, it is not registered — do not fabricate.
 | Intended capability | Use this MCP |
 |---|---|
 | Microsoft 365 calendar (events, attendees, scheduling) | `calendar` or `workiq` |
-| Microsoft 365 mail (Outlook) | `mail` to send; `mail` or `workiq` to search |
+| Microsoft 365 mail (Outlook) | `mail` to search or read messages; `workiq` for cross-source search |
 | Microsoft Teams chats / channel messages / meeting transcripts | `teams` or `workiq` |
 | Microsoft 365 People / contact lookup / "about me" | `me` or `workiq` |
 | Microsoft 365 Copilot capabilities | `m365-copilot` |
@@ -74,29 +74,33 @@ copy-paste step-level reference snippet.
 Use `mcps: [workiq]` to search mail, Teams, meetings, people, and related work documents.
 Use `azdo` for authoritative PR and work-item data. Orchestra connects directly to
 `https://workiq.svc.cloud.microsoft/mcp` and permits `ask` and `retrieve`. Do not add a
-top-level definition or an Authorization header. An operator can sign in with
-`orchestra mcp connect workiq` and check silent discovery with `orchestra mcp test workiq`.
+top-level definition or an Authorization header. When the step needs access, the
+operator reviews it in the Portal’s **Authentication inbox**.
 
-## Microsoft 365 HTTP proxy MCPs (`calendar`, `mail`, `me`, `m365-copilot`)
+## Managed Microsoft 365 MCPs (`calendar`, `mail`, `me`, `m365-copilot`)
 
-These four are served over HTTP by the `m365-remote-mcps` background service
-(see `orchestra.services.json`) on port `5113`, fronting
-`config/Orchestra/m365.proxy.json` with `routing.mode: perServer` and
-`basePath: /mcp` — endpoints land at `http://localhost:5113/mcp/<name>`.
+These are global, hosted Entra connections defined in `orchestra.mcp.json`.
+Reference the name from a Prompt step. The operator’s inbox shows the exact allowed tools:
 
-**`workiq` vs proxy MCPs — when to choose which:**
+| Connection | Tools |
+|---|---|
+| `calendar` | `GetUserDateAndTimeZoneSettings`, `ListCalendarView`, `ListEvents` |
+| `mail` | `SearchMessagesQueryParameters`, `GetMessage` |
+| `me` | `GetMyDetails` |
+| `m365-copilot` | `copilot_chat` |
+
+**`workiq` vs focused MCPs — when to choose which:**
 - Prefer **`workiq`** when an orchestration touches multiple M365 concerns
   (e.g. calendar + mail) or when consistency with existing workspace
   orchestrations matters. Its hosted `ask` and `retrieve` tools search across sources.
-- Prefer a **proxy MCP** (`calendar` / `mail` / `me` / `m365-copilot`) when
+- Prefer a **focused MCP** (`calendar` / `mail` / `me` / `m365-copilot`) when
   you want a smaller, focused toolset for a single concern, or when you
   specifically need M365 Copilot (`m365-copilot`) which is not part of
   workiq.
 
-**Auth note:** all four use `InteractiveBrowser` auth with
-`deferConnection: true`. The first time an orchestration step touches one of
-these in a new session, the proxy will prompt for browser auth via
-`${VSCODE_CLIENT_ID}` and `${CORP_TENANT_ID}`.
+**Auth note:** Work IQ and all four focused MCPs use `auth.approvalInbox`. A step can
+declare `mcpPurpose` to explain its request. Microsoft sign-in starts only when the
+operator chooses **Sign in**. Tool approval is a separate inbox decision.
 
 ### `calendar`
 
@@ -115,8 +119,7 @@ steps:
 
 ### `mail`
 
-**Use for:** reading, searching, composing, and managing Outlook messages;
-thread/conversation lookup.
+**Use for:** reading and searching Outlook messages; thread/conversation lookup.
 **Do not use for:** calendar or Teams operations.
 **Step-level reference:**
 
@@ -129,8 +132,7 @@ steps:
 
 ### `me`
 
-**Use for:** the signed-in user's profile and personal information; "me /
-my org / my manager"-type queries.
+**Use for:** the signed-in user's own profile and identity.
 **Do not use for:** other people's profiles in bulk — `workiq` has broader
 People tooling.
 **Step-level reference:**
@@ -161,9 +163,7 @@ steps:
 
 ## `teams` — Microsoft Teams (local stdio)
 
-**Pre-registered, but NOT served by the HTTP proxy.** Unlike `calendar` /
-`mail` / `me` / `m365-copilot` (which are HTTP endpoints on port `5113`),
-`teams` is a **local stdio** MCP (`McpProxy.Samples.Teams.Mcp` via `dnx`)
+**Pre-registered and independently authenticated.** `teams` is a **local stdio** MCP (`McpProxy.Samples.Teams.Mcp` via `dnx`)
 registered in `orchestra.mcp.json`. It uses `user-auth` against
 `${CORP_TENANT_ID}` / `${VSCODE_CLIENT_ID}` with a deferred connection, so
 the first step that touches it in a new session triggers auth. Reference it
@@ -195,7 +195,7 @@ steps:
 PRs, work items, repos, builds, releases, comments, threads. Configured for
 the `msazure` organization.
 **Do not use for:** anything outside AzDO. Microsoft 365 needs go to
-`workiq` / proxy MCPs. Use `workiq` for related discussions or documents;
+`workiq` / focused M365 MCPs. Use `workiq` for related discussions or documents;
 use `azdo` for authoritative PR and work-item data.
 **Step-level reference:**
 
@@ -579,11 +579,9 @@ input (`workingDirectory`) so the caller controls the sandbox.
    orchestration's `description:` rather than fabricating an MCP.
 7. **Endpoints are not interchangeable.**
    - `{{server.url}}/mcp/data` belongs to `orchestra` only.
-   - `http://localhost:5113/mcp/<name>` belongs to the M365 HTTP proxy
-     MCPs (`calendar`, `mail`, `me`, `m365-copilot`); the path segment
-     must match the MCP name exactly. (And these are pre-registered, so
-     you should not be writing endpoints for them at all — just
-     reference the name from a step.)
+   - Reference `workiq`, `calendar`, `mail`, `me`, and `m365-copilot` by their
+     registered names. Their direct Entra endpoints and inbox policies belong in
+     the host configuration.
    - `https://mcp.context7.com/mcp` belongs to `context7` only.
    - `https://learn.microsoft.com/api/mcp` belongs to
      `microsoft-learn` only.

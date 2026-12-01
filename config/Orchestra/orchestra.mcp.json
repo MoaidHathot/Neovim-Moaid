@@ -9,29 +9,66 @@
 				"clientId": "ba081686-5d24-4bc6-a0d6-d034ecffed87",
 				"tenantId": "${CORP_TENANT_ID}",
 				"redirectUri": "http://localhost:12798/",
-				"scopes": ["fdcc1f02-fc51-4226-8753-f668596af7f7/WorkIQAgent.Ask"]
+				"scopes": ["fdcc1f02-fc51-4226-8753-f668596af7f7/WorkIQAgent.Ask"],
+				"approvalInbox": true
 			},
 			"allowedTools": ["ask", "retrieve"]
 		},
 		{
 			"name": "calendar",
 			"type": "Remote",
-			"endpoint": "http://localhost:5113/mcp/calendar"
+			"endpoint": "https://agent365.svc.cloud.microsoft/agents/tenants/${CORP_TENANT_ID}/servers/mcp_CalendarTools",
+			"auth": {
+				"type": "entra",
+				"clientId": "${VSCODE_CLIENT_ID}",
+				"tenantId": "${CORP_TENANT_ID}",
+				"redirectUri": "http://localhost/",
+				"scopes": ["${VSCODE_AUDIENCE}/.default"],
+				"approvalInbox": true
+			},
+			"allowedTools": ["GetUserDateAndTimeZoneSettings", "ListCalendarView", "ListEvents"]
 		},
 		{
 			"name": "mail",
 			"type": "Remote",
-			"endpoint": "http://localhost:5113/mcp/mail"
+			"endpoint": "https://agent365.svc.cloud.microsoft/agents/tenants/${CORP_TENANT_ID}/servers/mcp_MailTools",
+			"auth": {
+				"type": "entra",
+				"clientId": "${VSCODE_CLIENT_ID}",
+				"tenantId": "${CORP_TENANT_ID}",
+				"redirectUri": "http://localhost/",
+				"scopes": ["${VSCODE_AUDIENCE}/.default"],
+				"approvalInbox": true
+			},
+			"allowedTools": ["SearchMessagesQueryParameters", "GetMessage"]
 		},
 		{
 			"name": "m365-copilot",
 			"type": "Remote",
-			"endpoint": "http://localhost:5113/mcp/m365-copilot"
+			"endpoint": "https://agent365.svc.cloud.microsoft/agents/tenants/${CORP_TENANT_ID}/servers/mcp_M365Copilot",
+			"auth": {
+				"type": "entra",
+				"clientId": "${VSCODE_CLIENT_ID}",
+				"tenantId": "${CORP_TENANT_ID}",
+				"redirectUri": "http://localhost/",
+				"scopes": ["${VSCODE_AUDIENCE}/.default"],
+				"approvalInbox": true
+			},
+			"allowedTools": ["copilot_chat"]
 		},
 		{
 			"name": "me",
 			"type": "Remote",
-			"endpoint": "http://localhost:5113/mcp/me"
+			"endpoint": "https://agent365.svc.cloud.microsoft/agents/tenants/${CORP_TENANT_ID}/servers/mcp_MeServer",
+			"auth": {
+				"type": "entra",
+				"clientId": "${VSCODE_CLIENT_ID}",
+				"tenantId": "${CORP_TENANT_ID}",
+				"redirectUri": "http://localhost/",
+				"scopes": ["${VSCODE_AUDIENCE}/.default"],
+				"approvalInbox": true
+			},
+			"allowedTools": ["GetMyDetails"]
 		},
 		{
 			"name": "icm-full",

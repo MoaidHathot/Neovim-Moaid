@@ -2,30 +2,6 @@
 	"defaultReadinessTimeoutSeconds": 15,
 	"services": [
 		{
-			"name": "m365-remote-mcps",
-			"type": "process",
-			"command": "dnx",
-			"arguments": [
-				"mcpproxy",
-				"--yes",
-				"--",
-				"-t",
-				"http",
-				"-c",
-				"${XDG_CONFIG_HOME}/orchestra/m365.proxy.json",
-				"-p",
-				"5113"
-			],
-			"required": true,
-			"forceKill": true,
-			"env": {
-				"ASPNETCORE_ENVIRONMENT": "Production"
-			},
-			"readiness": {
-				"stdoutPattern": "Now listening on"
-			}
-		},
-		{
 			"name": "ActionView",
 			"type": "process",
 			"command": "dnx",

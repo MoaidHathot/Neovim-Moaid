@@ -93,12 +93,11 @@ steps:
          hallucinations include `graph`, `microsoft-graph`, `msgraph`,
          `outlook`, `web`, `search`, `bing`, `google`, `docs`,
          `memory`, `state`, `browser`, `fs`. None exist. The endpoint
-         `{{server.url}}/mcp/data` belongs to `orchestra` only; the
-         endpoints `http://localhost:5113/mcp/<name>` belong to the
-         M365 proxy. Work IQ connects directly through Orchestra; use
-         `mcps: [workiq]` without an inline definition. For Microsoft 365
+         `{{server.url}}/mcp/data` belongs to `orchestra` only. Work IQ,
+         Calendar, Mail, Me, and M365 Copilot are hosted, inbox-managed
+         connections. Use their registered names without an inline definition. For Microsoft 365
          work, prefer `workiq` for breadth and consistency,
-         or one focused proxy MCP for narrower work — never both for
+         or one focused M365 MCP for narrower work — never both for
          the same concern. If the task needs a capability not in the
          catalog, surface that gap in the orchestration's
          `description:` rather than fabricating an MCP.

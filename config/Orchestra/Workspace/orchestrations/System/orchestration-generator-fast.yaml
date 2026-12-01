@@ -120,11 +120,9 @@ steps:
 
       k. Endpoint discipline:
          - `{{server.url}}/mcp/data` belongs to `orchestra` only.
-         - `http://localhost:5113/mcp/<name>` belongs to the M365 HTTP
-           proxy MCPs (`calendar`, `mail`, `me`, `m365-copilot`); the
-           path segment must match the MCP name exactly. **And those
-           four are pre-registered, so you should not be writing
-           endpoints for them — just reference the name from a step.**
+         - `calendar`, `mail`, `me`, and `m365-copilot` are hosted global MCPs
+           with inbox-managed Entra authentication. Reference them by name;
+           their transport and auth policy belong in the host configuration.
          - `workiq` is a global hosted connection. Use `mcps: [workiq]`.
          - `https://mcp.context7.com/mcp` belongs to `context7` only.
          - `https://learn.microsoft.com/api/mcp` belongs to
@@ -133,7 +131,7 @@ steps:
       l. For Microsoft 365 tasks, the catalog offers two paths: the
          broad `workiq` search MCP (pre-registered, preferred when multiple
          M365 concerns are involved or for parity with existing
-         workspace orchestrations), or one of the focused HTTP proxy
+         workspace orchestrations), or one of the focused M365
          MCPs (`calendar`, `mail`, `me`, `m365-copilot` — pre-registered,
          no top-level declaration needed) when a smaller, more focused
          toolset is desirable. Pick one path, do not mix both for the
