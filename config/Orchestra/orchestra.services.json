@@ -5,6 +5,7 @@
 			"name": "ActionView",
 			"type": "process",
 			"command": "dnx",
+			"ui": { "title": "ActionView", "url": "http://localhost:5180" },
 			"arguments": [
 				"ActionView.Api",
 				"--yes"
