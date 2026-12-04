@@ -6,7 +6,7 @@ description: |
 version: 1.0.0
 tags: ["debug", "diagnostics", "m365", "search"]
 defaultModel: gpt-6-astra
-defaultStepTimeoutSeconds: 300
+defaultStepTimeoutSeconds: 2000
 
 inputs:
   query:
