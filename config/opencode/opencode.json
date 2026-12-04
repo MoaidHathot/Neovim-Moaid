@@ -48,91 +48,94 @@
 		}
 	},
 	"mcp": {
-		"teams": {
-			"enabled": false,
-			"type": "remote",
-			"url": "https://agent365.svc.cloud.microsoft/agents/tenants/72f988bf-86f1-41af-91ab-2d7cd011db47/servers/mcp_TeamsServer"
-		},
-		"context7": {
-			"enabled": false,
-			"type": "remote",
-			"url": "https://mcp.context7.com/mcp"
-		},
-		"zakira-recall": {
-			"type": "local",
-			"command": [
-				"dnx",
-				"Zakira.Recall",
-				"--yes",
-				"--",
-				"mcp"
-			]
-		},
-		"zakira-replay": {
-			"type": "local",
-			"command": [
-				"dnx",
-				"Zakira.Replay",
-				"--yes",
-				"--",
-				"mcp",
-				"serve"
-			]
-		},
-		"ev2": {
-			"enabled": false,
-			"type": "local",
-			"command": [
-				"pwsh",
-				"-NoProfile",
-				"-Command",
-				"Push-Location 'P:\\Work\\Networking\\Repo\\ev2-mcp\\src\\mcp\\ev2\\ev2mcp'; dotnet run; Pop-Location"
-			]
-		},
-		"azure": {
-			"enabled": false,
-			"type": "local",
-			"command": [
-				"pwsh",
-				"-NoProfile",
-				"-Command",
-				"Push-Location $env:TEMP; dnx Azure.Mcp --yes -- azmcp server start; Pop-Location"
-			]
-		},
-		"azdo": {
-			"enabled": false,
-			"type": "local",
-			"command": [
-				"pwsh",
-				"-NoProfile",
-				"-Command",
-				"Push-Location $env:TEMP; npx -y @azure-devops/mcp msazure; Pop-Location"
-			]
-		},
-		"dtfx": {
-			"enabled": false,
-			"type": "local",
-			"command": [
-				"pwsh",
-				"-NoProfile",
-				"-Command",
-				"Push-Location 'P:\\Playground\\DurableTasksMcp'; dotnet run -- -s ztsdevlndt; Pop-Location"
-			]
-		},
-		"teams-proxy-local": {
-			"type": "local",
-			"command": [
-				"dotnet",
-				"run",
-				"--project",
-				"W:\\Github\\mcp-proxy\\samples\\15-teams-integration\\",
-				"--",
-				"--tenant-id=72f988bf-86f1-41af-91ab-2d7cd011db47",
-				"--auth-mode=user-auth",
-				"--vscode-client-id=aebc6443-996d-45c2-90f0-388ff96faa56"
-			],
-			"enabled": false,
-			"timeout": 90000
+		"servers": {
+			"workiq-remote": {
+				"disabled": true,
+				"type": "remote",
+				"url": "https://workiq.svc.cloud.microsoft/mcp",
+				"oauth": {
+					"client_id": "ba081686-5d24-4bc6-a0d6-d034ecffed87",
+					"redirect_uri": "http://localhost:12798/",
+					"scope": "fdcc1f02-fc51-4226-8753-f668596af7f7/WorkIQAgent.Ask",
+					"auth_server_metadata_url": "https://login.microsoftonline.com/{env:CORP_TENANT_ID}/v2.0/.well-known/openid-configuration"
+				}
+			},
+			"m365-copilot": {
+				"disabled": true,
+				"type": "remote",
+				"url": "https://agent365.svc.cloud.microsoft/agents/tenants/{env:CORP_TENANT_ID}/servers/mcp_M365Copilot",
+				"oauth": {
+					"client_id": "{env:VSCODE_CLIENT_ID}",
+					"redirect_uri": "http://localhost:12799/",
+					"scope": "https://agent365.svc.cloud.microsoft/agents/tenants/{env:CORP_TENANT_ID}/servers/mcp_M365Copilot/.default",
+					"auth_server_metadata_url": "https://login.microsoftonline.com/{env:CORP_TENANT_ID}/v2.0/.well-known/openid-configuration"
+				}
+			},
+			"calendar": {
+				"disabled": true,
+				"type": "remote",
+				"url": "https://agent365.svc.cloud.microsoft/agents/tenants/{env:CORP_TENANT_ID}/servers/mcp_CalendarTools",
+				"oauth": {
+					"client_id": "{env:VSCODE_CLIENT_ID}",
+					"redirect_uri": "http://localhost:12800/",
+					"scope": "https://agent365.svc.cloud.microsoft/agents/tenants/{env:CORP_TENANT_ID}/servers/mcp_CalendarTools/.default",
+					"auth_server_metadata_url": "https://login.microsoftonline.com/{env:CORP_TENANT_ID}/v2.0/.well-known/openid-configuration"
+				}
+			},
+			"mail": {
+				"disabled": true,
+				"type": "remote",
+				"url": "https://agent365.svc.cloud.microsoft/agents/tenants/{env:CORP_TENANT_ID}/servers/mcp_MailTools",
+				"oauth": {
+					"client_id": "{env:VSCODE_CLIENT_ID}",
+					"redirect_uri": "http://localhost:12801/",
+					"scope": "https://agent365.svc.cloud.microsoft/agents/tenants/{env:CORP_TENANT_ID}/servers/mcp_MailTools/.default",
+					"auth_server_metadata_url": "https://login.microsoftonline.com/{env:CORP_TENANT_ID}/v2.0/.well-known/openid-configuration"
+				}
+			},
+			"me": {
+				"disabled": true,
+				"type": "remote",
+				"url": "https://agent365.svc.cloud.microsoft/agents/tenants/{env:CORP_TENANT_ID}/servers/mcp_MeServer",
+				"oauth": {
+					"client_id": "{env:VSCODE_CLIENT_ID}",
+					"redirect_uri": "http://localhost:12802/",
+					"scope": "https://agent365.svc.cloud.microsoft/agents/tenants/{env:CORP_TENANT_ID}/servers/mcp_MeServer/.default",
+					"auth_server_metadata_url": "https://login.microsoftonline.com/{env:CORP_TENANT_ID}/v2.0/.well-known/openid-configuration"
+				}
+			},
+			"teams": {
+				"disabled": true,
+				"type": "remote",
+				"url": "https://agent365.svc.cloud.microsoft/agents/tenants/{env:CORP_TENANT_ID}/servers/mcp_TeamsServer",
+				"oauth": {
+					"client_id": "{env:VSCODE_CLIENT_ID}",
+					"redirect_uri": "http://localhost:12803/",
+					"scope": "https://agent365.svc.cloud.microsoft/agents/tenants/{env:CORP_TENANT_ID}/servers/mcp_TeamsServer/.default",
+					"auth_server_metadata_url": "https://login.microsoftonline.com/{env:CORP_TENANT_ID}/v2.0/.well-known/openid-configuration"
+				}
+			},
+			"zakira-recall": {
+				"type": "local",
+				"command": [
+					"dnx",
+					"Zakira.Recall",
+					"--yes",
+					"--",
+					"mcp"
+				]
+			},
+			"zakira-replay": {
+				"type": "local",
+				"command": [
+					"dnx",
+					"Zakira.Replay",
+					"--yes",
+					"--",
+					"mcp",
+					"serve"
+				]
+			}
 		}
 	}
 }
