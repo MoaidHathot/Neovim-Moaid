@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/MoaidHathot/orchestra/main/schemas/orchestration.schema.json
 name: zts-official-pipeline-tracker
 description: scheduled tracker for active Azure DevOps pipeline runs
-version: 1.0.0
+version: 1.0.1
 tags: ["ZTS", "pipelines", "MSFT", "Azure-DevOps", "Pipeline", "Tracker", "auto"]
 defaultModel: gpt-6-astra
 timeoutSeconds: 7200
@@ -31,6 +31,22 @@ steps:
   - name: ensure-tracked-runs-index
     type: Prompt
     mcps: [zakira]
+    # Validate the data handed to gate-active-runs; keep persisted record fields open.
+    responseSchema:
+      type: object
+      required: [indexKey, index, activeRuns]
+      properties:
+        indexKey: { type: string }
+        index:
+          type: object
+          required: [runs]
+          properties:
+            runs:
+              type: array
+              items: { type: object }
+        activeRuns:
+          type: array
+          items: { type: object }
     systemPrompt: |
       You manage persistent tracker state in Zakira for Azure DevOps pipeline runs.
 
