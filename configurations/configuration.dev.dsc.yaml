@@ -281,6 +281,25 @@ properties:
         name: Moaid_Config_Path
         value: '${WinGetConfigRoot}/../'
 
+    - resource: PSDscResources/Script
+      id: Install_MHX
+      dependsOn:
+        - PowerShell_Core
+        - Moaid_Config_Path
+      directives:
+        description: Install MHX from the configured NuGet feeds, then check for the latest release.
+      settings:
+        GetScript: |
+          return @{ Result = (Get-Command mhx -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source) }
+        # Reconcile updates on an explicit provisioning run, even if MHX is already installed.
+        TestScript: return $false
+        SetScript: |
+          $root = @($env:Moaid_Config_Path, [Environment]::GetEnvironmentVariable('Moaid_Config_Path', 'User'), [Environment]::GetEnvironmentVariable('Moaid_Config_Path', 'Machine')) | Where-Object { $_ } | Select-Object -First 1
+          if (-not $root) { throw 'Cannot locate the dotfiles checkout.' }
+          if (-not $env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME = Join-Path $root 'config' }
+          & pwsh -NoLogo -NoProfile -NonInteractive -File (Join-Path $root 'scripts/Install-Mhx.ps1')
+          if ($LASTEXITCODE -ne 0) { throw "MHX installation failed (exit $LASTEXITCODE)." }
+
     - resource: PSDscResources/Environment
       id: YAZI_CONFIG_HOME
       directives:
