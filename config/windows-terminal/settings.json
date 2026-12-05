@@ -102,7 +102,11 @@
     {
         "defaults":
         {
-            "experimental.rainbowSuggestions": true
+            "experimental.rainbowSuggestions": true,
+            "font":
+            {
+                "face": "CaskaydiaCove Nerd Font"
+            }
         },
         "list":
         [
@@ -130,10 +134,6 @@
                 "backgroundImageOpacity": 0.12,
                 "colorScheme": "Campbell",
                 "experimental.retroTerminalEffect": false,
-                "font":
-                {
-                    "face": "CaskaydiaCove Nerd Font"
-                },
                 "guid": "{574e775e-4f2a-5b96-ac1e-a2962a402336}",
                 "hidden": false,
                 "icon": "C:\\Program Files\\PowerShell\\7\\assets\\Powershell_avatar.ico",
@@ -174,7 +174,6 @@
                 "cursorShape": "bar",
                 "font":
                 {
-                    "face": "CaskaydiaCove Nerd Font",
                     "size": 20
                 },
                 "guid": "{a8998801-1f52-4a36-977c-658ef8a59587}",

@@ -1141,8 +1141,8 @@ bar {
     }
 
     // One compact, clickable pill per agent session (ordinary shells are excluded).
-    // OpenCode uses the same two-tone mark as OverShell's tabs; other harnesses
-    // use GH/CL/CX. The number identifies the session, not a tab.
+    // Copilot's goggles and OpenCode's two-tone mark match OverShell's tabs;
+    // other harnesses use their labels. The number identifies the session, not a tab.
     // Blue ● working, amber ? needs input, green ✓ unread result, red ! error.
     // Empty slots disappear. Visibility/labels/count/overflow are OverShell settings.
     profile "with-agents" extends="default" {
