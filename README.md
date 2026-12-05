@@ -14,6 +14,7 @@ My Neovim Configuration for Windows and Linux :)
         - `winget install Neovim.Neovim`
     - Using Linux via `apt`
         - `sudo apt install neovim`
+    - For Neo-tree icons, install [CaskaydiaCove Nerd Font](https://www.nerdfonts.com/font-downloads) on the machine displaying the terminal. The bundled Windows Terminal and OverShell profiles select it; in other terminals, select it as the terminal font.
 
 3. Install `Zig` (Windows only, not needed for Linux)
     - `winget install zig.zig` (__slow to install__)
