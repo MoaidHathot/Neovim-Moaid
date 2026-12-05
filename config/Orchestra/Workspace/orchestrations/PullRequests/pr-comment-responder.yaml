@@ -694,6 +694,7 @@ steps:
 
       1. Call GetReviewSession to get PR metadata (title, URL, branches, author)
       2. Call ListCommentThreads to get all threads, draft replies, and draft operations with their UUIDs
+         Include still-pending replies, operations and proposals from earlier runs. This component replaces its previous snapshot; keep their editable UUIDs and approval actions until PowerReview says they are no longer pending.
       3. Call ListProposals to get all proposals with their UUIDs
       4. For file/line-specific addressed comments, call GetFileDiff only when targeted context is useful for the optional Code Context block
       5. For each proposal, call GetProposalDiff to get the proposed fix diff
@@ -730,23 +731,16 @@ steps:
     skillDirectories:
       - "{{vars.skillsDirActionView}}"
 
-  # First-class Orchestration step: launches actionview-submit in-process via the engine's
-  # IChildOrchestrationLauncher. No MCP transport is involved, so the 3-minute MCP request
-  # timeout does not apply. The step blocks until the child reaches a terminal state and
-  # propagates failures as native step failures.
   - name: submit-action-view-entry
-    type: Orchestration
-    dependsOn: [create-action-view-entry]
-    orchestration: actionview-submit
-    parameters:
-      entryJson: "{{create-action-view-entry.output}}"
-      template: pr-comment-response
-    mode: sync
-    timeoutSeconds: 600
+    type: Script
+    dependsOn: [create-action-view-entry, prepare-pr-data]
+    shell: pwsh
+    scriptFile: ../Shared/scripts/publish-pr-card.ps1
+    arguments: [response, "{{prepare-pr-data.output}}", "{{create-action-view-entry.files[0]}}"]
 
   - name: update-tracking-state
     type: Prompt
-    dependsOn: [respond-to-comments]
+    dependsOn: [respond-to-comments, submit-action-view-entry]
     systemPrompt: |
       You are a state persistence assistant. Update Zakira.Exchange to record exactly which reviewer comment cursors on this PR were processed, so the dispatcher does not re-process the same comment but can still detect newer comments in the same thread.
 

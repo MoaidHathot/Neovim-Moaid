@@ -15,6 +15,19 @@ def key_for(source, identity):
     return f'msg:{source}:' + hashlib.sha1(f'{source}|{identity}'.encode()).hexdigest()[:16]
 
 
+def teams_batch(page):
+    # Orchestra's output.path accessor accepts scalar leaves, not objects/arrays.
+    # Return an exact JSON receipt for the ack command and plain text for the summary.
+    messages, receipt = page['messages'], page['receipt']
+    if not isinstance(messages, list) or len(messages) != page['messageCount']:
+        raise ValueError('Teams activity count does not match the delivered messages')
+    if receipt is not None and (not isinstance(receipt, dict) or not isinstance(receipt.get('scope'), str)
+            or not receipt['scope'] or receipt.get('ids') != [m['activityId'] for m in messages]):
+        raise ValueError('Teams receipt does not match the delivered batch')
+    return dict(messages=messages, complete=page['complete'], messageCount=len(messages), remaining=page['remaining'],
+                receiptJson=json.dumps(receipt, separators=(',', ':')), warningsText='\n'.join(page['warnings']))
+
+
 def merge(mail, teams):
     result = {}
     for source, page in [('mail', mail), ('teams', teams)]:
@@ -140,7 +153,9 @@ def make_plan(db, category, merged, classified, now, run_id, todo_age=None):
 
 if __name__ == '__main__':
     sys.stdin.reconfigure(encoding='utf-8-sig')
-    if sys.argv[1] == 'merge':
+    if sys.argv[1] == 'teams-batch':
+        result = teams_batch(json.load(sys.stdin))
+    elif sys.argv[1] == 'merge':
         result = merge(*json.load(sys.stdin))
     else:
         raw = sys.stdin.read().strip()

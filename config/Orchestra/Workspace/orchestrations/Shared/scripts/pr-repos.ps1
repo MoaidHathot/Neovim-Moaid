@@ -1,317 +1,156 @@
-# pr-repos.ps1
-#
-# Single source of truth for "which repositories does the PR-review
-# pipeline operate on, and where does each one live on disk?".
-#
-# WHY THIS EXISTS
-# ---------------
-# The PR orchestrations used to hardcode `organization/project/repository`
-# as YAML `variables:` in every file (7 copies of the same triple). That
-# made the pipeline single-repo by construction, and it published the repo
-# names into a public dotfiles repository.
-#
-# The repository list now lives OUTSIDE this repository, in OneDrive:
-#
-#     $env:ONEDRIVE\Orchestra\Orchestrations\PullRequests\repos.json
-#
-# This file therefore contains NO repository names or URLs and is safe to
-# publish. If the config is missing we throw loudly rather than silently
-# degrading to a default repo -- a silent fallback would make PRs from an
-# unmapped repository resolve against the WRONG local checkout (see
-# Resolve-PrRepoPath below for why that is dangerous).
-#
-# CONFIG SCHEMA
-# -------------
-#   {
-#     "version": 1,
-#     "organization": "<ado-org>",         // default for every entry
-#     "project": "<ado-project>",          // default for every entry
-#     "repositories": [
-#       {
-#         "repository": "<ado-repo-name>", // must match the PR URL segment
-#         "repoPath":   "<local clone>",   // dedicated PowerReview clone
-#         "enabled":    true,              // optional, default true
-#         "organization": "...",           // optional per-entry override
-#         "project": "..."                 // optional per-entry override
-#       }
-#     ]
-#   }
-#
-# `repoPath` must point at a DEDICATED clone parked on the default branch,
-# not at your day-to-day working clone. PowerReview fetches PR branches and
-# registers/removes linked worktrees in whatever repo it is given; pointing
-# it at a working clone leaves residue behind whenever a review crashes.
-#
-# USAGE
-# -----
-# Dot-source it; this file defines functions and has no side effects at
-# load time:
-#
-#     . "$PSScriptRoot/../Shared/scripts/pr-repos.ps1"
-#     $targets = Get-PrRepoTargets
-#     $repoPath = Resolve-PrRepoPath -PrUrl $prUrl
-#
-# From an Orchestra inline `script:` step the path is templated in:
-#
-#     . '{{orchestration.sourceDirectory}}/../Shared/scripts/pr-repos.ps1'
+# Dot-source this library. Paths and repo policies live only in the private OneDrive config.
+# See PullRequests/README.md. Nothing is cloned or enumerated at load time.
+function Invoke-PrProcess {
+    param([string]$Program, [string[]]$Arguments, [int]$Seconds = 10, [hashtable]$Environment = @{})
+    $si = [Diagnostics.ProcessStartInfo]::new($Program)
+    $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+    $si.RedirectStandardOutput = $si.RedirectStandardError = $true
+    $si.StandardOutputEncoding = $si.StandardErrorEncoding = [Text.UTF8Encoding]::new($false)
+    foreach ($a in $Arguments) { $si.ArgumentList.Add($a) }
+    foreach ($k in $Environment.Keys) { $si.Environment[$k] = $Environment[$k] }
+    $p = [Diagnostics.Process]::Start($si)
+    try {
+        $out = $p.StandardOutput.ReadToEndAsync(); $err = $p.StandardError.ReadToEndAsync()
+        if (-not $p.WaitForExit(1000 * $Seconds)) { $p.Kill($true); throw [TimeoutException]::new("$Program timed out") }
+        $null = $err.GetAwaiter().GetResult() # credentials and mail bodies must not leak into diagnostics
+        @{ Code = $p.ExitCode; Text = $out.GetAwaiter().GetResult() }
+    } finally { $p.Dispose() }
+}
 
-# Deliberately does NOT call Set-StrictMode. This file is dot-sourced into
-# other scripts, and Set-StrictMode applies to the CALLER's scope -- turning it
-# on here would silently change the semantics of every consuming step (e.g.
-# making `$obj.missingProperty` throw instead of returning $null). Property
-# access below is defensive via PSObject.Properties instead.
-
-# Module-scoped memo so a step that calls Resolve-PrRepoPath in a loop does
-# not re-read and re-parse the JSON for every PR.
-$script:PrRepoConfigCache = $null
-
-function Get-PrRepoConfigPath {
-    <#
-    .SYNOPSIS
-        Absolute path to the private repository-list config.
-    .DESCRIPTION
-        Resolved from $env:ONEDRIVE. Throws if OneDrive is not configured
-        or the file is absent -- callers must not run with a partial repo
-        list, because a partial list silently stops reviewing some repos.
-    #>
-    [CmdletBinding()]
-    param()
-
-    $oneDrive = [string]$env:ONEDRIVE
-    if ([string]::IsNullOrWhiteSpace($oneDrive)) {
-        throw "ONEDRIVE environment variable is not set; cannot locate the PR repository config."
+function Get-PrLocator {
+    param([string]$Url, [switch]$RepositoryOnly)
+    if ($RepositoryOnly -and $Url -match '^(?:git@ssh\.dev\.azure\.com:v3/|ssh://git@ssh\.dev\.azure\.com/v3/)([^/]+)/([^/]+)/([^/]+)/?$') {
+        $Url = "https://dev.azure.com/$($Matches[1])/$($Matches[2])/_git/$($Matches[3])"
     }
+    if ($Url -notmatch '^https://([^/?#]+)/([^?#]+)' -or $Matches[2].Contains('\')) { return }
+    # Split the original path, before System.Uri can silently normalize '..'.
+    $segments = @($Matches[2].TrimEnd('/').Split('/') | ForEach-Object { [Uri]::UnescapeDataString($_) })
+    $u = $null
+    if (-not [Uri]::TryCreate($Url, [UriKind]::Absolute, [ref]$u) -or $u.Port -ne 443 -or ($u.UserInfo -and (-not $RepositoryOnly -or $u.UserInfo.Contains(':')))) { return }
+    $offset = 0
+    if ($u.Host -eq 'dev.azure.com') { $org = $segments[0]; $offset = 1 }
+    elseif ($u.Host -match '^([a-z0-9-]+)\.visualstudio\.com$') { $org = $Matches[1]; if ($segments[0] -eq 'DefaultCollection') { $offset = 1 } }
+    else { return }
+    $length = if ($RepositoryOnly) { 3 } else { 5 }
+    if ($segments.Count -ne $offset + $length -or $segments[$offset+1] -ne '_git') { return }
+    $project = $segments[$offset]; $repo = $segments[$offset+2]
+    foreach ($s in $org,$project,$repo) { if (-not $s -or $s -in '.','..' -or $s -match '[/\\\x00-\x1f?#]') { return } }
+    $id = 0
+    if (-not $RepositoryOnly -and ($segments[$offset+3] -ne 'pullrequest' -or $segments[$offset+4] -notmatch '^[1-9][0-9]*$' -or -not [int]::TryParse($segments[$offset+4], [ref]$id))) { return }
+    @{ organization=$org; project=$project; repository=$repo; id=$id; key="$org/$project/$repo".ToLowerInvariant() }
+}
 
-    $path = Join-Path $oneDrive 'Orchestra/Orchestrations/PullRequests/repos.json'
-    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
-        throw "PR repository config not found at '$path'. Create it (see pr-repos.ps1 header for the schema) or verify OneDrive has finished syncing."
-    }
-
-    return $path
+function Get-PrWebPrefix([string]$Org, [string]$Project, [string]$Repo) {
+    "https://dev.azure.com/$([Uri]::EscapeDataString($Org))/$([Uri]::EscapeDataString($Project))/_git/$([Uri]::EscapeDataString($Repo))/pullrequest/"
 }
 
 function Get-PrRepoConfig {
-    <#
-    .SYNOPSIS
-        Parsed + validated repository config.
-    .PARAMETER Force
-        Bypass the in-process cache and re-read from disk.
-    #>
-    [CmdletBinding()]
     param([switch]$Force)
-
-    if (-not $Force -and $null -ne $script:PrRepoConfigCache) {
-        return $script:PrRepoConfigCache
+    $path = Join-Path $env:ONEDRIVE 'Orchestra/Orchestrations/PullRequests/repos.json'
+    $cfg = Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -DateKind String
+    $map = @{}
+    foreach ($e in $cfg.repositories) {
+        $e.organization = $e['organization'] ?? $cfg.organization; $e.project = $e['project'] ?? $cfg.project
+        $e.scope = $e['scope'] ?? 'personal'; $e.enabled = $e['enabled'] ?? $true
+        $e.prUrlPrefix = Get-PrWebPrefix $e.organization $e.project $e.repository
+        $loc = Get-PrLocator ($e.prUrlPrefix+'1')
+        if (-not $loc -or $map.ContainsKey($loc.key) -or -not $e['repoPath'] -or $e.scope -notin 'all','personal','paths-or-topics' -or ($e.scope -eq 'paths-or-topics' -and -not ($e['paths'] -or $e['topics']))) { throw "Invalid or duplicate repository policy in $path" }
+        $e.orgUrl = "https://dev.azure.com/$($e.organization)"; $map[$loc.key] = $e
     }
+    if (-not $map.Count) { throw "No repositories in $path" }
+    $cfg.byKey = $map; $cfg.path = $path; return $cfg
+}
 
-    $path = Get-PrRepoConfigPath
+function Get-PrOrigin([string]$Path) {
+    if (![IO.Directory]::Exists((Join-Path $Path '.git'))) { return }
+    $r = Invoke-PrProcess git @('-C',$Path,'remote','get-url','origin')
+    if ($r.Code -eq 0) { Get-PrLocator $r.Text.Trim() -RepositoryOnly }
+}
 
-    try {
-        $raw = Get-Content -LiteralPath $path -Raw -Encoding utf8
-        $config = ConvertFrom-Json -InputObject $raw -Depth 20 -ErrorAction Stop
-    } catch {
-        throw "Failed to parse PR repository config '$path': $($_.Exception.Message)"
+function Get-PrCloneInventory($Config, [switch]$Working) {
+    $dedicated = @{}; $workingPaths = @{}; $extra = @{}
+    foreach ($key in $Config.byKey.Keys) {
+        $e = $Config.byKey[$key]
+        if ($e.enabled -and (Get-PrOrigin $e.repoPath)?.key -eq $key) { $dedicated[$key] = $e.repoPath }
     }
-
-    if ($null -eq $config.PSObject.Properties['repositories'] -or $null -eq $config.repositories) {
-        throw "PR repository config '$path' has no 'repositories' array."
-    }
-
-    $defaultOrg = if ($config.PSObject.Properties['organization']) { [string]$config.organization } else { '' }
-    $defaultProject = if ($config.PSObject.Properties['project']) { [string]$config.project } else { '' }
-
-    $entries = [System.Collections.Generic.List[object]]::new()
-    $seen = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
-
-    foreach ($entry in @($config.repositories)) {
-        if ($null -eq $entry) { continue }
-
-        $repository = if ($entry.PSObject.Properties['repository']) { [string]$entry.repository } else { '' }
-        if ([string]::IsNullOrWhiteSpace($repository)) {
-            throw "PR repository config '$path' contains an entry with no 'repository' name."
+    $dirs = [Collections.Generic.Stack[string]]::new()
+    if ($Config['searchRoot'] -and [IO.Directory]::Exists($Config.searchRoot)) { $dirs.Push($Config.searchRoot) }
+    while ($dirs.Count) {
+        $dir = $dirs.Pop(); $d = [IO.DirectoryInfo]::new($dir)
+        if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        $git = Join-Path $dir '.git'
+        if ([IO.File]::Exists($git)) { continue } # linked worktree rather than a clone
+        if ([IO.Directory]::Exists($git)) {
+            $isDedicated = $d.Name.EndsWith('-worktrees',[StringComparison]::OrdinalIgnoreCase)
+            if (-not $Working -and -not $isDedicated) { continue }
+            $loc = Get-PrOrigin $dir
+            if (-not $loc -or $Config.byKey.ContainsKey($loc.key)) { continue }
+            $target = if ($isDedicated) { $dedicated } else { $workingPaths }
+            if ($target.ContainsKey($loc.key) -and $target[$loc.key] -ne $dir) { $target[$loc.key] = $null }
+            else { $target[$loc.key] = $dir }
+            if ($isDedicated) { $extra[$loc.key] = $loc }
+            continue
         }
-
-        $repoPath = if ($entry.PSObject.Properties['repoPath']) { [string]$entry.repoPath } else { '' }
-        if ([string]::IsNullOrWhiteSpace($repoPath)) {
-            throw "PR repository config '$path': entry '$repository' has no 'repoPath'."
+        try { $children = $d.GetDirectories() } catch [UnauthorizedAccessException] { continue }
+        foreach ($child in $children) {
+            if (-not $child.Name.StartsWith('.') -and $child.Name -notin 'runs','node_modules','bin','obj') { $dirs.Push($child.FullName) }
         }
-
-        # A duplicate repository name would make Resolve-PrRepoPath
-        # non-deterministic, so reject it rather than silently picking one.
-        if (-not $seen.Add($repository)) {
-            throw "PR repository config '$path' lists repository '$repository' more than once."
-        }
-
-        $org = if ($entry.PSObject.Properties['organization'] -and -not [string]::IsNullOrWhiteSpace([string]$entry.organization)) {
-            [string]$entry.organization
-        } else { $defaultOrg }
-
-        $project = if ($entry.PSObject.Properties['project'] -and -not [string]::IsNullOrWhiteSpace([string]$entry.project)) {
-            [string]$entry.project
-        } else { $defaultProject }
-
-        if ([string]::IsNullOrWhiteSpace($org)) {
-            throw "PR repository config '$path': entry '$repository' has no organization (and no top-level default)."
-        }
-        if ([string]::IsNullOrWhiteSpace($project)) {
-            throw "PR repository config '$path': entry '$repository' has no project (and no top-level default)."
-        }
-
-        $enabled = $true
-        if ($entry.PSObject.Properties['enabled']) { $enabled = [bool]$entry.enabled }
-
-        [void]$entries.Add([pscustomobject]@{
-            repository   = $repository
-            repoPath     = $repoPath
-            organization = $org
-            project      = $project
-            enabled      = $enabled
-            orgUrl       = "https://dev.azure.com/$org"
-            prUrlPrefix  = "https://dev.azure.com/$org/$project/_git/$repository/pullrequest/"
-        })
     }
-
-    if ($entries.Count -eq 0) {
-        throw "PR repository config '$path' has an empty 'repositories' array."
-    }
-
-    $script:PrRepoConfigCache = [pscustomobject]@{
-        path         = $path
-        repositories = $entries.ToArray()
-    }
-
-    return $script:PrRepoConfigCache
+    return @{ dedicated=$dedicated; working=$workingPaths; extra=$extra }
 }
 
 function Get-PrRepoTargets {
-    <#
-    .SYNOPSIS
-        The enabled repositories the pipeline should enumerate.
-    .PARAMETER IncludeDisabled
-        Also return entries with "enabled": false.
-    .PARAMETER SkipPathValidation
-        Do not verify that each repoPath is a git clone. Used by the
-        pruner, which needs to reason about paths that may have gone away.
-    #>
-    [CmdletBinding()]
-    param(
-        [switch]$IncludeDisabled,
-        [switch]$SkipPathValidation
-    )
-
-    $config = Get-PrRepoConfig
-    $targets = @($config.repositories | Where-Object { $IncludeDisabled -or $_.enabled })
-
-    if ($targets.Count -eq 0) {
-        throw "PR repository config '$($config.path)' has no enabled repositories."
+    param([switch]$IncludeDisabled, [switch]$SkipPathValidation, [switch]$IncludeDiscovered)
+    $cfg = Get-PrRepoConfig
+    $inventory = if ($IncludeDiscovered) { Get-PrCloneInventory $cfg }
+    foreach ($e in $cfg.repositories) {
+        if (-not $IncludeDisabled -and -not $e.enabled) { continue }
+        if (-not $SkipPathValidation -and (Get-PrOrigin $e.repoPath)?.key -ne (Get-PrLocator ($e.prUrlPrefix+'1')).key) { throw "Wrong or missing origin for $($e.repository)" }
+        [pscustomobject]$e
     }
-
-    if (-not $SkipPathValidation) {
-        foreach ($target in $targets) {
-            Assert-PrRepoPath -Target $target -ConfigPath $config.path
+    if ($IncludeDiscovered) {
+        foreach ($key in $inventory.extra.Keys) {
+            $l = $inventory.extra[$key]; $p = $inventory.dedicated[$key]
+            if ($p -and $l.organization -eq $cfg.organization -and $l.project -eq $cfg.project) {
+                [pscustomobject]@{ organization=$l.organization; project=$l.project; repository=$l.repository; repoPath=$p; enabled=$true; orgUrl="https://dev.azure.com/$($l.organization)" }
+            }
         }
     }
-
-    return $targets
-}
-
-function Assert-PrRepoPath {
-    <#
-    .SYNOPSIS
-        Verify a configured repoPath is a usable local git clone.
-    .DESCRIPTION
-        Checked with a plain Test-Path on the .git entry rather than
-        `git rev-parse`, so validating N repositories costs no subprocesses.
-        Handles both a .git directory and a .git file (linked worktree).
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]$Target,
-        [string]$ConfigPath = '<config>'
-    )
-
-    if (-not (Test-Path -LiteralPath $Target.repoPath)) {
-        throw "PR repository config '$ConfigPath': repoPath for '$($Target.repository)' does not exist: '$($Target.repoPath)'. Clone it first (a dedicated clone parked on the default branch)."
-    }
-
-    if (-not (Test-Path -LiteralPath (Join-Path $Target.repoPath '.git'))) {
-        throw "PR repository config '$ConfigPath': repoPath for '$($Target.repository)' is not a git repository: '$($Target.repoPath)'."
-    }
-}
-
-function Get-PrRepoNameFromUrl {
-    <#
-    .SYNOPSIS
-        Extract the Azure DevOps repository name from a PR URL.
-    .DESCRIPTION
-        Returns $null when the URL is not an Azure DevOps PR URL, so
-        callers can produce their own error message with more context.
-    #>
-    [CmdletBinding()]
-    param([Parameter(Mandatory)][AllowEmptyString()][string]$PrUrl)
-
-    if ([string]::IsNullOrWhiteSpace($PrUrl)) { return $null }
-
-    # Matches both dev.azure.com/{org}/{project}/_git/{repo}/pullrequest/{id}
-    # and {org}.visualstudio.com/{project}/_git/{repo}/pullrequest/{id}, with
-    # or without an optional legacy collection segment, because the repo name
-    # is always the segment immediately after `_git/`.
-    if ($PrUrl -match '/_git/([^/?#]+)/pullrequest/\d+') {
-        return [System.Uri]::UnescapeDataString($Matches[1])
-    }
-
-    return $null
 }
 
 function Resolve-PrRepoPath {
-    <#
-    .SYNOPSIS
-        Local clone path for the repository a PR belongs to.
-    .DESCRIPTION
-        This is what gets passed to `powerreview open --repo-path`. It
-        THROWS for an unmapped repository and never falls back to a
-        default, deliberately.
+    param([Parameter(Mandatory)][string]$PrUrl,[switch]$SkipPathValidation)
+    $loc = Get-PrLocator $PrUrl; if (-not $loc) { throw 'Expected an Azure Repos PR URL' }
+    $cfg = Get-PrRepoConfig; $e = $cfg.byKey[$loc.key]
+    if ($e -and $e.enabled -and ($SkipPathValidation -or (Get-PrOrigin $e.repoPath)?.key -eq $loc.key)) { return $e.repoPath }
+    $path = (Get-PrCloneInventory $cfg).dedicated[$loc.key]
+    if (-not $path) { throw "No verified dedicated PowerReview clone for '$PrUrl'." }; return $path
+}
 
-        Rationale: PowerReview resolves `repoPath ?? config.repo_base_path`
-        and then runs `git worktree add <path> <pr-source-branch>` in
-        whatever repo it lands on. If the fallback repo happens to contain
-        a branch with the same name -- `main`, `dev`, or any `dependabot/*`
-        name, all of which recur verbatim across repositories -- the
-        worktree is created from the WRONG repository's source. The review
-        agents then read the wrong files while the diff and threads come
-        from the right PR, and post confidently wrong comments. Failing
-        loudly is strictly better.
-    .PARAMETER PrUrl
-        Full pull request URL.
-    .PARAMETER SkipPathValidation
-        Return the configured path without checking it exists on disk.
-    #>
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)][string]$PrUrl,
-        [switch]$SkipPathValidation
-    )
-
-    $repoName = Get-PrRepoNameFromUrl -PrUrl $PrUrl
-    if ([string]::IsNullOrWhiteSpace($repoName)) {
-        throw "Could not extract a repository name from PR URL '$PrUrl'; expected '.../_git/<repo>/pullrequest/<id>'."
-    }
-
-    $config = Get-PrRepoConfig
-    $match = @($config.repositories | Where-Object {
-        [string]::Equals($_.repository, $repoName, [System.StringComparison]::OrdinalIgnoreCase)
-    })
-
-    if ($match.Count -eq 0) {
-        $known = (@($config.repositories | ForEach-Object { $_.repository }) -join ', ')
-        throw "Repository '$repoName' (from '$PrUrl') is not present in '$($config.path)'. Known repositories: $known. Refusing to guess a local clone."
-    }
-
-    $target = $match[0]
-
-    if (-not $SkipPathValidation) {
-        Assert-PrRepoPath -Target $target -ConfigPath $config.path
-    }
-
-    return $target.repoPath
+function Initialize-PrReviewClone([string]$PrUrl) {
+    $loc = Get-PrLocator $PrUrl; if (-not $loc) { throw 'Invalid PR URL' }
+    $cfg = Get-PrRepoConfig; $inv = Get-PrCloneInventory $cfg -Working
+    $key = $loc.key; $src = $inv.working[$key]
+    if ($inv.dedicated[$key] -or -not $cfg['autoPrepareLocalClones'] -or $cfg.byKey.ContainsKey($key) -or -not $src) { return $inv.dedicated[$key] }
+    $dest = "$src-worktrees"; $lockPath = Join-Path (Split-Path $dest) ('.'+(Split-Path $dest -Leaf)+'.prepare-lock')
+    $deadline = [DateTime]::UtcNow.AddSeconds(180)
+    do {
+        try { $lock = [IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None'); break }
+        catch [IO.IOException] { if ([DateTime]::UtcNow -ge $deadline) { throw }; Start-Sleep -Milliseconds 200 }
+    } while ($true)
+    try {
+        if (Test-Path -LiteralPath $dest) { if ((Get-PrOrigin $dest)?.key -eq $key) { return $dest }; return }
+        $remote = (Invoke-PrProcess git @('-C',$src,'remote','get-url','origin')).Text.Trim()
+        if ((Get-PrLocator $remote -RepositoryOnly)?.key -ne $key) { throw 'Working origin changed before clone setup' }
+        $stage = Join-Path (Split-Path $dest) ('.pr-prepare-'+[Guid]::NewGuid().ToString('N'))
+        try {
+            $r = Invoke-PrProcess git @('-c','core.longpaths=true','-c','gc.auto=0','-c','maintenance.auto=false','clone','--quiet','--reference-if-able',$src,'--dissociate','--',$remote,$stage) 180 @{GIT_TERMINAL_PROMPT='0';GCM_INTERACTIVE='never'}
+            if ($r.Code -or (Get-PrOrigin $stage)?.key -ne $key) { throw 'Unable to create a verified dedicated clone' }
+            for ($i=0;;$i++) {
+                try { [IO.Directory]::Move($stage,$dest); break }
+                catch { if ($i -ge 8 -or [IO.Directory]::Exists($dest)) { throw }; Start-Sleep -Milliseconds ([Math]::Min(2000,100*[Math]::Pow(2,$i))) }
+            }
+        } finally { if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Force -Recurse } }
+        return $dest
+    } finally { $lock.Dispose() }
 }

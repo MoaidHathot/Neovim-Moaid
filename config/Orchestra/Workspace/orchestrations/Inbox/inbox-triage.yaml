@@ -19,7 +19,7 @@ description: |
   or Teams itself. The orchestration is strictly read-only against
   Microsoft 365.
 
-version: 1.2.0
+version: 1.2.1
 tags: ["ZTS", "triage", "mail", "teams", "auto", "track", "inbox"]
 defaultModel: gpt-6-astra
 
@@ -656,13 +656,24 @@ steps:
       dryRun: "{{param.dryRun}}"
     timeoutSeconds: 2700
 
+  # The native child's final report starts with "[activity]". Only its activity
+  # step returns the JSON batch shared by the merger, acknowledgement and summary.
+  - name: teams-batch
+    type: Command
+    dependsOn: [teams-activity]
+    command: python
+    arguments: [-B, triage_plan.py, teams-batch]
+    stdin: "{{teams-activity.steps.activity.output}}"
+    maxOutputBytes: 0
+
   - name: merge-and-dedupe
     type: Command
-    dependsOn: [reduce-mail, teams-activity]
+    dependsOn: [reduce-mail, teams-batch]
     command: python
     arguments: [-B, triage_plan.py, merge]
     stdin: |
-      [{{reduce-mail.output}}, {{teams-activity.output}}]
+      [{{reduce-mail.output}}, {{teams-batch.output}}]
+    maxOutputBytes: 0
 
   - name: advance-scan-cursor
     type: Script
@@ -1050,11 +1061,11 @@ steps:
 
   - name: ack-teams
     type: Command
-    dependsOn: [teams-activity, update-zakira]
+    dependsOn: [teams-batch, update-zakira]
     when: "{{param.dryRun}} != true"
     command: python
     arguments: [-B, ../Teams/activity_store.py]
-    stdin: "{{teams-activity.output.receipt}}"
+    stdin: "{{teams-batch.output.receiptJson}}"
 
   - name: build-todo-payloads
     type: Script
@@ -1564,7 +1575,7 @@ steps:
     dependsOn:
       - compute-lookback-window
       - discover-mail
-      - teams-activity
+      - teams-batch
       - reduce-mail
       - ack-teams
       - advance-scan-cursor
@@ -1602,8 +1613,8 @@ steps:
       ```
 
       ## Teams activity
-      Completed scan: {{teams-activity.output.complete}}. Delivered: {{teams-activity.output.messageCount}}. Still queued: {{teams-activity.output.remaining}}.
-      {{teams-activity.output.warnings}}
+      Completed scan: {{teams-batch.output.complete}}. Delivered: {{teams-batch.output.messageCount}}. Still queued: {{teams-batch.output.remaining}}.
+      {{teams-batch.output.warningsText}}
 
       ## Scan cursor advance
       ```json

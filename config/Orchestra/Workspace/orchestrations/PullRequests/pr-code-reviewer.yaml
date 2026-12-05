@@ -211,7 +211,7 @@ steps:
 
       Use Zakira.Exchange to save with:
       - key: the PR ID
-      - data: JSON with { "status": "in-review", "iterationId": <current iteration from PR data>, "prUrl": <PR URL if available>, "reviewReason": <review reason if available>, "startedAt": <current timestamp>, "orchestrationRunId": "{{orchestration.runId}}" }
+      - data: JSON with { "status": "in-review", "iterationId": <current iteration from PR data>, "sourceCommit": <lastMergeSourceCommitId if available>, "prUrl": <PR URL if available>, "reviewReason": <review reason if available>, "startedAt": <current timestamp>, "orchestrationRunId": "{{orchestration.runId}}" }
       - reason: 'PR review started by pr-code-reviewer orchestration'
       - tags: ['in-review', the PR author]
 
@@ -892,11 +892,11 @@ steps:
 
   - name: save-review-state
     type: Prompt
-    dependsOn: [consolidate-reviews, open-review-session]
+    dependsOn: [consolidate-reviews, open-review-session, submit-action-view-entry]
     systemPrompt: |
       You are a state persistence assistant. You use Zakira.Exchange to update the PR review state from 'in-review' to 'reviewed' now that the review has completed successfully.
 
-      This state is used by the pr-auto-reviewer orchestration to determine if the PR needs re-review in future runs. The key fields are:
+      This state is used by the pr-review-dispatcher to decide if the PR needs re-review. The key fields are:
       - status: must be 'reviewed' to indicate successful completion
       - iterationId: the PR iteration that was reviewed, used to detect new commits
       - sourceCommit: the source commit that was reviewed when PowerReview exposes it
@@ -996,15 +996,13 @@ steps:
       - "{{vars.skillsDirPowerReview}}"
 
   - name: submit-action-view-entry
-    type: Command
-    dependsOn: [create-action-view-entry]
-    command: dnx
+    type: Script
+    dependsOn: [create-action-view-entry, prepare-pr-data]
+    shell: pwsh
+    scriptFile: ../Shared/scripts/publish-pr-card.ps1
     arguments:
-      - ActionView.Cli
-      - "--yes"
-      - "--"
-      - add
-      - "--file"
+      - review
+      - "{{prepare-pr-data.output}}"
       - "{{create-action-view-entry.files[0]}}"
 
   - name: generate-summary

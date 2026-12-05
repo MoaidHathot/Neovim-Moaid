@@ -147,7 +147,7 @@ steps:
       # ── Configured repositories ──────────────────────────────────────
       # SkipPathValidation: the pruner must still work (and report) when a
       # configured clone has been moved or deleted.
-      $targets = Get-PrRepoTargets -SkipPathValidation
+      $targets = Get-PrRepoTargets -SkipPathValidation -IncludeDiscovered
 
       # ── PowerReview's resolved worktree root ─────────────────────────
       $cfgResult = Invoke-PowerReview -Arguments @('config')
@@ -421,7 +421,7 @@ steps:
 
         if ($repository -and $repoByName.ContainsKey($repository) -and $prId -gt 0) {
           $repo = $repoByName[$repository]
-          $activeSet = if ($activeByRepo.ContainsKey($repository)) { $activeByRepo[$repository] } else { $null }
+          $activeSet = $activeByRepo[$repository]  # keep the HashSet, including when it has just one element
           if ($null -ne $activeSet -and -not $activeSet.Contains($prId)) {
             # Absent from the active list -- confirm with a targeted lookup so a
             # paging cut-off or a transient error is never read as "finished".

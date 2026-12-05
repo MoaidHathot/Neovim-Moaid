@@ -9,7 +9,7 @@ defaultModel: gpt-6-astra
 # ../../orchestra.watchers.json, fetcher Shared/watchers/fetch-active-prs.ps1 in `authored`
 # mode) lists my active PRs every 15 minutes and launches one dispatcher run per PR whose
 # change token moved - a reviewer commented, a new iteration was pushed, or the PR left
-# draft (dedup key = `<url>@<lastMergeSourceCommitId>|<isDraft>|<latest non-self comment>`).
+# draft. The watcher also detects eligibility and clone-availability changes.
 # This replaced the hourly pr-comment-tracker fan-out that re-dispatched every PR each tick.
 # The Zakira / PowerReview state checks below are unchanged and still decide whether work is
 # actually needed; manual entrypoints keep invoking this orchestration explicitly.
@@ -18,7 +18,7 @@ trigger:
   watcher: ado-my-active-prs
   enabled: true
   maxConcurrent: 3
-  catchup: from-now
+  catchup: all
   parameters:
     prData: "{{item}}"
     prUrl: "{{item.url}}"
@@ -94,8 +94,15 @@ mcps:
       - "{{vars.zakiraCategory}}"
 
 steps:
+  - name: surface-discovery
+    type: Script
+    shell: pwsh
+    scriptFile: ../Shared/scripts/publish-pr-card.ps1
+    arguments: [discovery, "{{param.prData}}", "", "{{param.mode}}"]
+
   - name: normalize-comment-request
     type: Script
+    dependsOn: [surface-discovery]
     shell: pwsh
     script: |
         $ErrorActionPreference = 'Stop'
@@ -626,9 +633,17 @@ steps:
           $value = ConvertFrom-Json -InputObject $repaired -NoEnumerate -ErrorAction Stop
         }
 
+        if (-not [string]::IsNullOrWhiteSpace($args[1])) {
+          $original = ConvertFrom-Json -InputObject $args[1] -DateKind String
+          foreach ($k in @('eventToken','observedAt','repository','lastMergeSourceCommitId','title','id','url')) {
+            if ($original.PSObject.Properties[$k]) { $value | Add-Member -Force -NotePropertyName $k -NotePropertyValue $original.$k }
+          }
+          if ($original.PSObject.Properties['url']) { $value | Add-Member -Force -NotePropertyName prUrl -NotePropertyValue $original.url }
+        }
         ConvertTo-Json -InputObject $value -Compress -Depth 20
     arguments:
       - "{{prepare-comment-dispatch.output}}"
+      - "{{param.prData}}"
     timeoutSeconds: 120
 
   - name: respond-to-comments
@@ -637,12 +652,6 @@ steps:
     orchestration: pr-comment-responder
     parameters:
       prData: "{{normalize-comment-dispatch.output}}"
-    inputHandlerPrompt: |
-      Return ONLY a valid JSON object mapping parameter names to string values.
-      Preserve the parameter name `prData`.
-      The `prData` value must be a single canonical JSON object serialized as a string.
-      If the value contains extra prose or markdown, extract the JSON object.
-      Escape every literal backslash inside JSON string values so the `prData` string can be parsed by ConvertFrom-Json.
     mode: sync
     timeoutSeconds: 3600
 

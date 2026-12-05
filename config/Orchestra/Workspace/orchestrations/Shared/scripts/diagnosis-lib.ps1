@@ -188,100 +188,42 @@ function Get-DiagnosisLedger {
     # Returns the parsed ledger object for an orchestration, or $null when no
     # ledger entry exists yet. Throws on unexpected CLI failures.
     param([string]$DbPath, [string]$OrchestrationName)
-    $out = & dnx Zakira.Exchange --yes -- --db $DbPath get $script:DiagnosisLedgerCategory $OrchestrationName 2>&1
-    $code = $LASTEXITCODE
-    if ($code -eq 1) { return $null }
+    # PowerShell otherwise decodes UTF-8 tool output with the Windows OEM code page.
+    $previous = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+        $out = & dotnet dnx Zakira.Exchange@0.3.2 --yes -- --db $DbPath get $script:DiagnosisLedgerCategory $OrchestrationName 2>&1
+        $code = $LASTEXITCODE
+    } finally { [Console]::OutputEncoding = $previous }
     if ($code -ne 0) {
         $text = if ($out -is [array]) { ($out -join "`n") } else { [string]$out }
+        if ($code -eq 1 -and $text.Trim() -ceq "Memory entry [$script:DiagnosisLedgerCategory] $OrchestrationName not found.") { return $null }
         throw "Zakira get failed (exit $code) for $script:DiagnosisLedgerCategory/${OrchestrationName}: $text"
     }
     $json = Get-DiagnosisDataJsonFromCliOutput -Lines $out
-    if ([string]::IsNullOrWhiteSpace($json)) { return $null }
-    return (ConvertFrom-Json -InputObject $json -Depth 100)
-}
-
-function Limit-DiagnosisLedgerSize {
-    # Safety net so the ledger always fits in a Zakira --data command-line
-    # argument (Windows caps a process command line at ~32K chars). Trims the
-    # largest free-text fields, then, if still too big, strips detail from
-    # resolved/dismissed failures (keeping their signature + state). Mutates and
-    # returns the ledger.
-    param($Ledger, [int]$MaxChars = 24000)
-    if ($null -eq $Ledger) { return $Ledger }
-    $json = $Ledger | ConvertTo-Json -Depth 100 -Compress
-    if ($json.Length -le $MaxChars) { return $Ledger }
-
-    # Pass 1: cap per-failure free text + bound the growing arrays.
-    foreach ($f in @($Ledger.failures)) {
-        if (([string]$f.explanation).Length -gt 800) { Set-NoteProp $f 'explanation' (([string]$f.explanation).Substring(0, 800) + ' [trimmed]') }
-        if (([string]$f.fixPlan).Length -gt 600) { Set-NoteProp $f 'fixPlan' (([string]$f.fixPlan).Substring(0, 600) + ' [trimmed]') }
-        if (([string]$f.suggestedFix).Length -gt 1000) { Set-NoteProp $f 'suggestedFix' (([string]$f.suggestedFix).Substring(0, 1000) + ' [trimmed]') }
-        if (([string]$f.rootCause).Length -gt 400) { Set-NoteProp $f 'rootCause' (([string]$f.rootCause).Substring(0, 400) + ' [trimmed]') }
-        $steps = @()
-        foreach ($s in @($f.failingSteps)) {
-            $e = [string]$s.error
-            if ($e.Length -gt 500) { $e = $e.Substring(0, 500) + ' [trimmed]' }
-            $steps += [pscustomobject]@{ name = [string]$s.name; status = [string]$s.status; errorCategory = [string]$s.errorCategory; error = $e }
-        }
-        Set-NoteProp $f 'failingSteps' $steps
-        if (@($f.runIds).Count -gt 25) { Set-NoteProp $f 'runIds' (@($f.runIds) | Select-Object -Last 25) }
-        if (@($f.executionIds).Count -gt 25) { Set-NoteProp $f 'executionIds' (@($f.executionIds) | Select-Object -Last 25) }
-        $atts = @($f.fixAttempts)
-        if ($atts.Count -gt 5) { $atts = @($atts | Select-Object -Last 5) }
-        foreach ($at in $atts) { if (([string]$at.diffSummary).Length -gt 300) { Set-NoteProp $at 'diffSummary' (([string]$at.diffSummary).Substring(0, 300) + ' [trimmed]') } }
-        Set-NoteProp $f 'fixAttempts' $atts
-    }
-    $json = $Ledger | ConvertTo-Json -Depth 100 -Compress
-    if ($json.Length -le $MaxChars) { return $Ledger }
-
-    # Pass 2: strip detail from resolved/dismissed (non-visible) failures.
-    foreach ($f in @($Ledger.failures)) {
-        if ($script:DiagnosisVisibleStates -notcontains ([string]$f.state)) {
-            Set-NoteProp $f 'explanation' ''
-            Set-NoteProp $f 'fixPlan' ''
-            Set-NoteProp $f 'suggestedFix' ''
-            Set-NoteProp $f 'failingSteps' @()
-        }
-    }
-    $json = $Ledger | ConvertTo-Json -Depth 100 -Compress
-    if ($json.Length -le $MaxChars) { return $Ledger }
-
-    # Pass 3 (last resort): hard-trim every failure's free text to the bone.
-    foreach ($f in @($Ledger.failures)) {
-        if (([string]$f.explanation).Length -gt 200) { Set-NoteProp $f 'explanation' (([string]$f.explanation).Substring(0, 200) + ' [trimmed]') }
-        if (([string]$f.fixPlan).Length -gt 200) { Set-NoteProp $f 'fixPlan' (([string]$f.fixPlan).Substring(0, 200) + ' [trimmed]') }
-        if (([string]$f.suggestedFix).Length -gt 200) { Set-NoteProp $f 'suggestedFix' (([string]$f.suggestedFix).Substring(0, 200) + ' [trimmed]') }
-        Set-NoteProp $f 'failingSteps' @()
-    }
-    return $Ledger
+    if ([string]::IsNullOrWhiteSpace($json)) { throw "Missing Data field on diagnosis ledger '$OrchestrationName'." }
+    return (ConvertFrom-Json -InputObject $json -Depth 100 -DateKind String -ErrorAction Stop)
 }
 
 function Save-DiagnosisLedger {
-    # Idempotent edit-or-create of the ledger entry. Callers must have set
-    # $PSNativeCommandArgumentPassing = 'Standard' so the JSON survives.
-    #
-    # IMPORTANT: the ledger JSON is passed as Zakira's --data command-line
-    # argument. The plain `dnx` shim is `dnx.cmd`, which inherits cmd.exe's
-    # ~8191-char command-line limit and fails large payloads with "The command
-    # line is too long." Invoking via `dotnet dnx` runs the real .NET host
-    # directly (32K CreateProcess limit), matching the workspace convention noted
-    # in raindrop-processor.yaml. Limit-DiagnosisLedgerSize still bounds the
-    # payload (<=24K) as a belt-and-suspenders guard.
+    # Only the path goes into argv. A ledger can grow without losing older
+    # failures, reviewer notes, or run IDs to fit the Windows command line.
     param([string]$DbPath, [string]$OrchestrationName, $Ledger, [string]$Author, [string]$Reason)
     if ([string]::IsNullOrWhiteSpace($Author)) { $Author = 'diagnosis-lib' }
     if ([string]::IsNullOrWhiteSpace($Reason)) { $Reason = 'diagnosis ledger update' }
-    $Ledger = Limit-DiagnosisLedgerSize -Ledger $Ledger
-    $data = $Ledger | ConvertTo-Json -Depth 100 -Compress
-    $out = & dotnet dnx Zakira.Exchange --yes -- --db $DbPath edit $script:DiagnosisLedgerCategory $OrchestrationName `
-        --data $data --author $Author --reason $Reason 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        $out = & dotnet dnx Zakira.Exchange --yes -- --db $DbPath create $script:DiagnosisLedgerCategory $OrchestrationName `
-            --data $data --author $Author --reason $Reason 2>&1
+    $tmp = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllText($tmp, ($Ledger | ConvertTo-Json -Depth 100 -Compress), [Text.UTF8Encoding]::new($false))
+        $record = @($script:DiagnosisLedgerCategory, $OrchestrationName, '--data-file', $tmp, '--author', $Author, '--reason', $Reason)
+        $out = & dotnet dnx Zakira.Exchange@0.3.2 --yes -- --db $DbPath edit @record 2>&1
+        if ($LASTEXITCODE -eq 1 -and ($out -join "`n").Trim() -ceq "Memory entry [$script:DiagnosisLedgerCategory] $OrchestrationName not found.") {
+            $out = & dotnet dnx Zakira.Exchange@0.3.2 --yes -- --db $DbPath create @record 2>&1
+        }
         if ($LASTEXITCODE -ne 0) {
             $text = if ($out -is [array]) { ($out -join "`n") } else { [string]$out }
             throw "Zakira save failed for $script:DiagnosisLedgerCategory/${OrchestrationName}: $text"
         }
-    }
+    } finally { [IO.File]::Delete($tmp) }
 }
 
 function New-DiagnosisLedger {
@@ -762,12 +704,14 @@ function Submit-DiagnosisEntry {
 }
 
 function Publish-DiagnosisCard {
-    # Render + submit the card, then stamp lastPublishedHash and persist. Returns
-    # the CLI output. Caller decides WHETHER to publish (see Get-DiagnosisVisibleHash).
+    # Commit the diagnosis before submitting its card. Leave the old publication
+    # hash intact until submission succeeds, so delivery can be retried safely.
     param(
         $Ledger, [string]$DbPath, [string]$SharedScriptsDir,
         [string]$ServerUrl, [string]$OrchestrationsRoot, [string]$Author
     )
+    Save-DiagnosisLedger -DbPath $DbPath -OrchestrationName ([string]$Ledger.orchestrationName) `
+        -Ledger $Ledger -Author $Author -Reason 'save diagnosis before card submission'
     $entry = New-DiagnosisActionViewEntry -Ledger $Ledger -DbPath $DbPath `
         -SharedScriptsDir $SharedScriptsDir -ServerUrl $ServerUrl -OrchestrationsRoot $OrchestrationsRoot
     $res = Submit-DiagnosisEntry -Entry $entry

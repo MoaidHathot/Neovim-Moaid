@@ -1,0 +1,15 @@
+name: pr-card-redelivery
+description: Retry queued PR card updates when ActionView becomes available, even when no PR has changed.
+version: 1.0.0
+tags: [PR, ActionView]
+trigger:
+  type: scheduler
+  enabled: true
+  intervalSeconds: 900
+steps:
+  - name: deliver
+    type: Script
+    shell: pwsh
+    scriptFile: ../Shared/scripts/publish-pr-card.ps1
+    arguments: [flush]
+    timeoutSeconds: 240

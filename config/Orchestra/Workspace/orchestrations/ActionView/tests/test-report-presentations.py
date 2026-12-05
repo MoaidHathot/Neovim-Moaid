@@ -81,9 +81,16 @@ def check(cli, templates, temp):
     assert 'evidence' not in next(b for b in digest if b.get('id')=='waiting-on-tracker')
     assert any(b.get('body')=='<<FULL_MARKDOWN:focus>>' for b in digest)
 
-    prs=[{'prId':i,'title':f'PR {i}','state':'blocked-on-reviewers','webUrl':f'https://example.test/p/{i}'} for i in range(6)]
-    prcard=validate(render('PullRequests/my-prs-tracker.yaml','build-actionview-entry',[{'prs':prs,'total':6,'changes':{}},{},{},'false','true','group','run']))
-    table=next(b for b in prcard if b.get('id')=='active-prs'); assert table['sortable'] and table['filterable'] and len(table['rows'])==6
+    # Author health is now one section per PR, merged into the existing card rather than a run table.
+    prs=[{'prId':i,'title':f'PR {i}','state':'blocked-on-reviewers','reason':'Required vote outstanding',
+          'webUrl':f'https://dev.azure.com/example/project/_git/repo/pullrequest/{i}'} for i in range(1,7)]
+    ids=set()
+    cards=json.loads(run(['pwsh','-NoProfile','-File',str(ROOT/'Shared/scripts/publish-pr-card.ps1'),'preview'],json.dumps({'kind':'health','prs':prs})))
+    for pr,card in zip(prs,cards,strict=True):
+        ids.add(card['id'])
+        bs=validate(card); assert any(b.get('id')=='orchestra-pr-health' for b in bs)
+        assert any(b.get('type')=='link' and b.get('url')==pr['webUrl'] for b in bs)
+    assert len(ids)==len(prs)
 
     pipeline=render('Pipelines/zts-official-pipeline-investigator.yaml','shape-investigation-record',[{'pipelineUrl':'https://example.test/run/1'},
         {'pipeline':{'runId':'1','runNumber':'2','definitionName':'Build'},'failure':{'likelyCause':'Example reason'},'nextSteps':['Inspect']},

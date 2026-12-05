@@ -26,7 +26,7 @@ description: |
   changed (new signature, regression, or lifecycle change) - a known failure
   that merely recurred updates the ledger silently. When every failure is
   fixed/dismissed the card is cleared.
-version: 1.0.0
+version: 1.0.1
 tags: ["system", "diagnostics", "self-healing", "orchestra", "auto"]
 defaultModel: gpt-6-astra
 

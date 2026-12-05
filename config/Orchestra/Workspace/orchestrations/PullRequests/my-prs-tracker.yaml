@@ -5,23 +5,20 @@ description: |
   Complements the existing reviewer-side suite (pr-auto-reviewer,
   pr-code-reviewer, pr-comment-responder, pr-review-dispatcher).
 
-  Runs every 2h within the ZTS profile window. For each active PR in
-  the ZTS repository where `createdBy.uniqueName` matches the dynamically
-  resolved signed-in user (via the resolve-me step + Shared/scripts/
-  resolve-user-identity.ps1), classifies the PR into one of:
-    - failing-build       (any policy evaluation failed/rejected)
+  Runs every 2h within the ZTS profile window. Uses the same project-wide
+  creator-ID query as the authored PR watcher. Classifies each active PR:
+    - failing-build       (merge failure or policy rejection reported by ADO)
     - merge-conflict      (mergeStatus != succeeded for non-trivial reasons)
     - needs-my-response   (a reviewer voted "waiting for author" recently)
     - blocked-on-reviewers(required-but-not-yet-voted reviewer is stale > N hours)
     - ready-to-complete   (all required approvals + clean merge + no draft)
-    - draft-stale         (in draft > staleHoursDraft with no recent commits)
+    - draft-stale         (still a draft after staleHoursDraft from creation)
     - healthy-in-progress (everything else)
 
   Diffs the new classification against the prior Zakira snapshot. Pushes
   blocked/needs-response PRs to the "Orchestra: PRs" Microsoft To Do list
-  via the shared todo-upsert orchestration. Submits a single deterministic
-  ActionView entry (template `my-prs`, stable id per run) and writes the
-  daily summary record consumed by the future daily-morning-digest (B1).
+  via the shared todo-upsert orchestration. Updates the health section on
+  each PR's existing ActionView card and writes the daily digest summary.
 
 version: 1.0.0
 tags: ["ZTS", "MSFT", "PR", "auto", "track", "my-prs"]
@@ -36,7 +33,7 @@ metadata:
   documentation: |
     Reusable utilities used:
       - Shared/todo-upsert.yaml          (per-PR Microsoft To Do tasks)
-      - ActionView/actionview-submit.yaml(ActionView entry submission)
+      - Shared/scripts/publish-pr-card.ps1 (one active card per PR)
     Zakira categories written:
       - my-prs-state                     (per-PR records, key = pr-<id>)
       - my-prs-state:daily-summary       (daily roll-up, key = YYYY-MM-DD + 'latest')
@@ -45,9 +42,8 @@ inputs:
   forceSurface:
     type: boolean
     description: |
-      When true, post the ActionView entry even if nothing changed since
-      the prior run. Useful for manual reruns when you want a current
-      snapshot regardless of state diffs.
+      Mark the current snapshot noteworthy in the daily digest even when
+      unchanged. Per-PR cards always reconcile without reviving dismissed snapshots.
     required: false
     default: "false"
   staleHoursReviewers:
@@ -97,7 +93,6 @@ variables:
   zakiraSummaryCategory: "my-prs-state:daily-summary"
   zakiraIdentityCategory: "user-identity:cache"
   todoListName: "Orchestra: PRs"
-  actionViewGroupId: "my-prs-{{orchestration.runId}}"
   sharedScriptsDir: "{{orchestration.sourceDirectory}}/../Shared/scripts"
 
 defaultRetryPolicy:
@@ -125,226 +120,16 @@ steps:
       - "default"
       - "24"
       - "false"
+      - "{{param.dryRun}}"
     timeoutSeconds: 60
 
   - name: discover-my-prs
     type: Script
     dependsOn: [resolve-me]
     shell: pwsh
-    script: |
-      # Deterministic discovery via Azure CLI across every configured
-      # repository. Lists active PRs and filters to ones I authored. PR
-      # threads / policy detail are pulled lazily by downstream
-      # classify-state when actually needed.
-      #
-      # Identity is supplied by the upstream resolve-me step (NOT
-      # hardcoded). The identity JSON exposes `uniqueName` (UPN);
-      # filtering is case-insensitive on `createdBy.uniqueName`.
-      #
-      # Uses `az rest` rather than `az repos pr list`: the latter needs the
-      # `azure-devops` extension, which prompts on stdin when missing and
-      # crashes with EOFError under Orchestra's piped stdin. `az rest` is
-      # built in and addresses the repo by ID.
-      $ErrorActionPreference = 'Stop'
-      $PSNativeCommandArgumentPassing = 'Standard'
-
-      try { Get-Command az -ErrorAction Stop | Out-Null } catch {
-        throw "az CLI is not available on PATH; cannot discover PRs."
-      }
-
-      . '{{vars.sharedScriptsDir}}/pr-repos.ps1'
-
-      # az's embedded Python defaults to cp1252 on Windows and dies with a
-      # UnicodeEncodeError when a response contains non-ASCII.
-      $env:PYTHONIOENCODING = 'utf-8'
-
-      $identityJson = $args[0]
-
-      $identity = ConvertFrom-Json -InputObject $identityJson -Depth 10 -ErrorAction Stop
-      $myUniqueName = [string]$identity.uniqueName
-      if ([string]::IsNullOrWhiteSpace($myUniqueName)) {
-        throw "resolve-me did not return a uniqueName; cannot filter PRs."
-      }
-
-      # Azure DevOps OAuth resource ID -- same constant az CLI uses for ADO calls.
-      $adoResource = '499b84ac-1321-427f-aa17-267ca6975798'
-
-      # Throws if repos.json is missing/malformed or a configured clone is absent.
-      $targets = Get-PrRepoTargets
-
-      # Repository IDs come from the same 30-day cache the PR trackers share.
-      $cacheRoot = Join-Path $env:LOCALAPPDATA 'Orchestra\pr-auto-reviewer'
-      if (-not (Test-Path $cacheRoot)) { New-Item -ItemType Directory -Path $cacheRoot -Force | Out-Null }
-      $cachePath = Join-Path $cacheRoot 'repo-cache.json'
-      $cacheMaxAgeDays = 30
-
-      $cacheMap = @{}
-      if (Test-Path $cachePath) {
-        try {
-          $cacheDoc = Get-Content $cachePath -Raw | ConvertFrom-Json
-          if ($cacheDoc -and $cacheDoc.PSObject.Properties['entries']) {
-            foreach ($prop in $cacheDoc.entries.PSObject.Properties) { $cacheMap[$prop.Name] = $prop.Value }
-          } elseif ($cacheDoc -and $cacheDoc.PSObject.Properties['key']) {
-            $cacheMap[[string]$cacheDoc.key] = $cacheDoc
-          }
-        } catch { $cacheMap = @{} }
-      }
-
-      $now = (Get-Date).ToUniversalTime()
-      $myUpnLower = $myUniqueName.ToLowerInvariant()
-
-      $mine = [System.Collections.Generic.List[object]]::new()
-      $totalActive = 0
-      $cacheDirty = $false
-
-      foreach ($target in @($targets)) {
-        $project    = $target.project
-        $repository = $target.repository
-        $orgUrl     = $target.orgUrl
-        $cacheKey   = "$($target.organization)|$project|$repository"
-
-        $repoId = $null
-        if ($cacheMap.ContainsKey($cacheKey)) {
-          $cached = $cacheMap[$cacheKey]
-          try {
-            if ($cached -and $cached.repositoryId -and $cached.cachedAt) {
-              $cachedAt = [datetime]::Parse([string]$cached.cachedAt)
-              if (((Get-Date) - $cachedAt).TotalDays -lt $cacheMaxAgeDays) { $repoId = [string]$cached.repositoryId }
-            }
-          } catch { $repoId = $null }
-        }
-
-        if (-not $repoId) {
-          $repoStderr = [System.IO.Path]::GetTempFileName()
-          try {
-            $repoRaw = & az rest `
-              --method get `
-              --uri "$orgUrl/$project/_apis/git/repositories/$repository" `
-              --uri-parameters "api-version=7.1-preview.1" `
-              --resource $adoResource `
-              -o json 2>$repoStderr
-            if ($LASTEXITCODE -ne 0) {
-              $stderr = Get-Content -LiteralPath $repoStderr -Raw -ErrorAction SilentlyContinue
-              throw "az rest repository lookup failed for $project/$repository (exit $LASTEXITCODE). stderr: $stderr"
-            }
-            $repoObj = (($repoRaw | ForEach-Object { [string]$_ }) -join "`n") | ConvertFrom-Json -Depth 100
-          } finally {
-            Remove-Item -LiteralPath $repoStderr -Force -ErrorAction SilentlyContinue
-          }
-          $repoId = [string]$repoObj.id
-          if ([string]::IsNullOrWhiteSpace($repoId)) { throw "Could not resolve repository ID for $project/$repository." }
-          $cacheMap[$cacheKey] = [pscustomobject]@{ key = $cacheKey; repositoryId = $repoId; cachedAt = (Get-Date).ToString('o') }
-          $cacheDirty = $true
-        }
-
-        $stderrFile = [System.IO.Path]::GetTempFileName()
-        try {
-          # '$top' is single-quoted so PowerShell doesn't interpolate $top.
-          $raw = & az rest `
-            --method get `
-            --uri "$orgUrl/$project/_apis/git/repositories/$repoId/pullrequests" `
-            --uri-parameters "api-version=7.1-preview.1" "searchCriteria.status=active" '$top=200' `
-            --resource $adoResource `
-            -o json 2>$stderrFile
-          if ($LASTEXITCODE -ne 0) {
-            $stderr = Get-Content -LiteralPath $stderrFile -Raw -ErrorAction SilentlyContinue
-            throw "az rest pullrequests list failed (exit $LASTEXITCODE) for $project/$repository. stderr: $stderr"
-          }
-        } finally {
-          Remove-Item -LiteralPath $stderrFile -Force -ErrorAction SilentlyContinue
-        }
-
-        $jsonText = if ($raw -is [array]) { ($raw | ForEach-Object { [string]$_ }) -join "`n" } else { [string]$raw }
-        $envelope = ConvertFrom-Json -InputObject $jsonText -Depth 100 -ErrorAction Stop
-        $allPrs = if ($null -ne $envelope.value) { $envelope.value } else { @() }
-        $totalActive += @($allPrs).Count
-
-        foreach ($pr in @($allPrs)) {
-          if ($null -eq $pr) { continue }
-          $createdBy = $pr.createdBy
-          if ($null -eq $createdBy) { continue }
-          $upn = [string]$createdBy.uniqueName
-          if ([string]::IsNullOrWhiteSpace($upn)) { continue }
-          if ($upn.ToLowerInvariant() -ne $myUpnLower) { continue }
-
-          $reviewers = @()
-          if ($pr.reviewers) {
-            foreach ($r in @($pr.reviewers)) {
-              if ($null -eq $r) { continue }
-              $reviewers += [pscustomobject]@{
-                uniqueName  = [string]$r.uniqueName
-                displayName = [string]$r.displayName
-                # Vote codes: 10=approved, 5=approved-with-suggestions,
-                # 0=no-vote, -5=waiting-for-author, -10=rejected.
-                vote        = [int]($r.vote -as [int])
-                isRequired  = [bool]($r.isRequired -eq $true)
-                hasDeclined = [bool]($r.hasDeclined -eq $true)
-                isContainer = [bool]($r.isContainer -eq $true)
-              }
-            }
-          }
-
-          # `az repos pr list` used to surface a web href under _links; the
-          # raw REST list response does not always include it. Probe
-          # defensively and fall back to the composed PR URL.
-          $webUrl = $null
-          $linksProp = $pr.PSObject.Properties['_links']
-          if ($linksProp -and $linksProp.Value) {
-            $webProp = $linksProp.Value.PSObject.Properties['web']
-            if ($webProp -and $webProp.Value) {
-              $hrefProp = $webProp.Value.PSObject.Properties['href']
-              if ($hrefProp -and -not [string]::IsNullOrWhiteSpace([string]$hrefProp.Value)) {
-                $webUrl = [string]$hrefProp.Value
-              }
-            }
-          }
-          if ([string]::IsNullOrWhiteSpace($webUrl)) {
-            $webUrl = "$($target.prUrlPrefix)$($pr.pullRequestId)"
-          }
-
-          $mine.Add([pscustomobject]@{
-            prId            = [int]$pr.pullRequestId
-            title           = [string]$pr.title
-            status          = [string]$pr.status
-            mergeStatus     = [string]$pr.mergeStatus
-            isDraft         = [bool]($pr.isDraft -eq $true)
-            createdAt       = [string]$pr.creationDate
-            sourceRefName   = [string]$pr.sourceRefName
-            targetRefName   = [string]$pr.targetRefName
-            sourceCommit    = if ($pr.lastMergeSourceCommit) { [string]$pr.lastMergeSourceCommit.commitId } else { $null }
-            targetCommit    = if ($pr.lastMergeTargetCommit) { [string]$pr.lastMergeTargetCommit.commitId } else { $null }
-            reviewers       = $reviewers
-            repositoryId    = if ($pr.repository) { [string]$pr.repository.id } else { $repoId }
-            organization    = $target.organization
-            project         = $project
-            repository      = $repository
-            repoPath        = $target.repoPath
-            webUrl          = $webUrl
-            # The list response does not expose a generic "lastUpdated"
-            # field. Downstream classify-state treats creationDate as a
-            # fallback "last reference time" and the diff-against-prior
-            # step rolls forward to detect movement.
-            discoveredAt    = $now.ToString('o')
-          }) | Out-Null
-        }
-      }
-
-      if ($cacheDirty) {
-        $entriesObj = [ordered]@{}
-        foreach ($k in $cacheMap.Keys) { $entriesObj[$k] = $cacheMap[$k] }
-        [pscustomobject]@{ version = 2; entries = [pscustomobject]$entriesObj } |
-          ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $cachePath -Encoding utf8
-      }
-
-      [pscustomobject]@{
-        discoveredAt    = $now.ToString('o')
-        totalActive     = $totalActive
-        mine            = $mine.ToArray()
-        mineCount       = $mine.Count
-      } | ConvertTo-Json -Depth 50 -Compress
-    arguments:
-      - "{{resolve-me.output}}"
-    timeoutSeconds: 300
+    scriptFile: ../Shared/watchers/fetch-active-prs.ps1
+    arguments: [health, "{{resolve-me.output}}"]
+    timeoutSeconds: 120
 
   - name: classify-state
     type: Script
@@ -381,11 +166,11 @@ steps:
         if ($null -eq $pr) { continue }
 
         $reviewers = @($pr.reviewers)
-        $voters = @($reviewers | Where-Object { $_.vote -ne 0 -and -not $_.isContainer })
-        $required = @($reviewers | Where-Object { $_.isRequired -eq $true -and -not $_.isContainer })
+        $required = @($reviewers | Where-Object { $_.isRequired -eq $true })
         $waitingForAuthor = @($reviewers | Where-Object { $_.vote -eq -5 -and -not $_.isContainer })
         $rejections = @($reviewers | Where-Object { $_.vote -eq -10 -and -not $_.isContainer })
-        $approvals = @($reviewers | Where-Object { ($_.vote -eq 10 -or $_.vote -eq 5) -and -not $_.isContainer })
+        # An optional approval must not satisfy an unrelated required reviewer.
+        $approvals = @($required | Where-Object { $_.vote -in @(5,10) })
 
         $createdAtUtc = $null
         try { $createdAtUtc = [datetimeoffset]::Parse([string]$pr.createdAt, [System.Globalization.CultureInfo]::InvariantCulture).UtcDateTime } catch { }
@@ -398,14 +183,16 @@ steps:
         $reason = ''
 
         $mergeStatus = [string]$pr.mergeStatus
-        if (-not [string]::IsNullOrWhiteSpace($mergeStatus) -and `
-            $mergeStatus -ne 'succeeded' -and $mergeStatus -ne 'queued' -and $mergeStatus -ne 'notSet') {
-          # 'conflicts', 'rejectedByPolicy', 'failure' all map here.
+        if ($mergeStatus -eq 'conflicts') {
           $state = 'merge-conflict'
           $reason = "mergeStatus=$mergeStatus"
         }
-        elseif ($rejections.Count -gt 0) {
+        elseif ($mergeStatus -in @('rejectedByPolicy','failure')) {
           $state = 'failing-build'
+          $reason = "mergeStatus=$mergeStatus"
+        }
+        elseif ($rejections.Count -gt 0) {
+          $state = 'needs-my-response'
           $reason = "Reviewer(s) rejected: " + (($rejections | ForEach-Object { $_.displayName }) -join ', ')
         }
         elseif ($waitingForAuthor.Count -gt 0) {
@@ -415,7 +202,7 @@ steps:
         elseif ($pr.isDraft -eq $true) {
           if ($createdAtUtc -lt $staleCutoffDraft) {
             $state = 'draft-stale'
-            $reason = "Draft created $($createdAtUtc.ToString('o')); no recent activity within ${staleHoursDraft}h."
+            $reason = "PR is still a draft ${staleHoursDraft}h or more after creation."
           } else {
             $state = 'healthy-in-progress'
             $reason = 'Active draft.'
@@ -552,10 +339,8 @@ steps:
     dependsOn: [diff-against-prior]
     shell: pwsh
     script: |
-      # Deterministically decides whether this run is worth surfacing to
-      # ActionView. The 'noteworthy' flag is read by build-actionview-entry's
-      # 'when:' condition (the ActionView branch is condition-skipped when it is
-      # false) and by the daily-summary writer, with no LLM in between.
+      # Noteworthy is a metric for the daily digest. The per-PR publisher
+      # independently suppresses unchanged snapshots and dismissed repeats.
       #
       # dryRun=true forces noteworthy=false so the entire ActionView submit
       # branch is skipped under dry runs. This honours the documented dryRun
@@ -776,192 +561,14 @@ steps:
     continueOnItemFailure: true
     timeoutSeconds: 1200
 
-  - name: build-actionview-entry
-    type: Script
-    # Replaces the former noteworthy-gate-prompt (an LLM call whose only job was to call
-    # orchestra_set_status). A no-op or dry run now skips the ActionView branch by condition;
-    # emit-daily-summary is not downstream of this step and keeps running on every non-dry run.
-    when: "{{gate-noteworthy-activity.output.noteworthy}} == true"
-    dependsOn: [diff-against-prior, gate-noteworthy-activity, update-zakira-records, push-to-todo]
-    shell: pwsh
-    script: |
-      # Deterministic ActionView entry builder. No LLM: the structure is
-      # stable, and avoiding the model removes drift and saves tokens.
-      # Only runs when the when: condition above holds (noteworthy), so this
-      # step is guaranteed to be on the publish path - no skip-sentinel handling
-      # required.
-      $ErrorActionPreference = 'Stop'
-
-      $diffJson  = $args[0]
-      $gateJson  = $args[1]
-      $todoJson  = $args[2]
-      $dryRun    = $args[3]
-      $forceSurface = $args[4]
-      $groupId   = $args[5]
-      $runId     = $args[6]
-
-      $diff = ConvertFrom-Json -InputObject $diffJson -Depth 100 -ErrorAction Stop
-      $forceBool = [string]::Equals($forceSurface.Trim(), 'true', [System.StringComparison]::OrdinalIgnoreCase)
-      $dryRunBool = [string]::Equals($dryRun.Trim(), 'true', [System.StringComparison]::OrdinalIgnoreCase)
-
-      $hotStates = @('failing-build','merge-conflict','needs-my-response','blocked-on-reviewers')
-      $hot       = @($diff.prs | Where-Object { $hotStates -contains $_.state })
-      $ready     = @($diff.prs | Where-Object { $_.state -eq 'ready-to-complete' })
-      $healthy   = @($diff.prs | Where-Object { $_.state -eq 'healthy-in-progress' })
-      $draftStale= @($diff.prs | Where-Object { $_.state -eq 'draft-stale' })
-
-      $severity = if ($hot.Count -gt 0) { 'high' } elseif ($ready.Count -gt 0 -or $draftStale.Count -gt 0) { 'medium' } else { 'low' }
-      $pinned   = ($hot.Count -gt 0)
-      $title    = "My PRs: $($hot.Count) need attention, $($ready.Count) ready, $($diff.total) total"
-      $subtitle = "$($diff.changes.new) new, $($diff.changes.stateChanged) state-changed, $($diff.changes.unchanged) unchanged"
-
-      # State -> ActionView status-pill level lookup. Inline switch-as-
-      # expression inside a hashtable literal is not parseable by PS 7.x,
-      # so the mapping lives on a plain hashtable.
-      $stateLevelMap = @{
-        'failing-build'        = 'error'
-        'merge-conflict'       = 'error'
-        'needs-my-response'    = 'warning'
-        'blocked-on-reviewers' = 'warning'
-        'ready-to-complete'    = 'success'
-        'draft-stale'          = 'info'
-        'healthy-in-progress'  = 'info'
-      }
-
-      $rows = @()
-      foreach ($pr in @($diff.prs)) {
-        $level = $stateLevelMap[[string]$pr.state]
-        if ([string]::IsNullOrWhiteSpace($level)) { $level = 'info' }
-        $draftCell = if ($pr.isDraft) { 'yes' } else { 'no' }
-        $rows += ,@(
-          "$($pr.prId)",
-          "$($pr.title)",
-          [ordered]@{ type = 'status'; level = $level; label = $pr.state },
-          "$($pr.mergeStatus)",
-          $draftCell,
-          [ordered]@{ type = 'link'; url = [string]$pr.webUrl; label = "PR #$($pr.prId)" }
-        )
-      }
-
-      $content = [System.Collections.Generic.List[object]]::new()
-
-      if ($hot.Count -gt 0) {
-        $alertBody = "**$($hot.Count) PR(s) need your attention:**`n`n"
-        foreach ($pr in $hot) {
-          $alertBody += "- **PR #$($pr.prId)** [$($pr.state)] $($pr.title) - $($pr.reason)`n"
-        }
-        $content.Add([ordered]@{
-          type  = 'alert'
-          level = 'warning'
-          label = 'Hot list'
-          body  = $alertBody.TrimEnd()
-        }) | Out-Null
-      }
-
-      $content.Add([ordered]@{
-        type    = 'keyValue'
-        label   = 'Run Overview'
-        pairs   = [ordered]@{
-          Total             = "$($diff.total)"
-          'Needs attention' = "$($hot.Count)"
-          'Ready to merge'  = "$($ready.Count)"
-          Healthy           = "$($healthy.Count)"
-          'Draft (stale)'   = "$($draftStale.Count)"
-          'New since run'   = "$($diff.changes.new)"
-          'State changed'   = "$($diff.changes.stateChanged)"
-        }
-      }) | Out-Null
-
-      $content.Add([ordered]@{
-        type     = 'table'
-        label    = 'My active PRs'
-        id       = 'active-prs'
-        columns  = @('Id','Title','State','MergeStatus','Draft','Link')
-        sortable = $true
-        filterable = ($rows.Count -ge 6)
-        rows     = $rows
-      }) | Out-Null
-
-      # Per-state sections (only when populated) so the user can drill in.
-      foreach ($pair in @(
-        @{ key = 'Needs my response';  list = ($diff.prs | Where-Object { $_.state -eq 'needs-my-response'   }) },
-        @{ key = 'Blocked on reviewers'; list = ($diff.prs | Where-Object { $_.state -eq 'blocked-on-reviewers' }) },
-        @{ key = 'Failing build';       list = ($diff.prs | Where-Object { $_.state -eq 'failing-build'       }) },
-        @{ key = 'Merge conflict';      list = ($diff.prs | Where-Object { $_.state -eq 'merge-conflict'      }) },
-        @{ key = 'Ready to complete';   list = ($diff.prs | Where-Object { $_.state -eq 'ready-to-complete'   }) },
-        @{ key = 'Draft (stale)';       list = ($diff.prs | Where-Object { $_.state -eq 'draft-stale'         }) }
-      )) {
-        if ($null -eq $pair.list) { continue }
-        $list = @($pair.list)
-        if ($list.Count -eq 0) { continue }
-        $sectionContent = [System.Collections.Generic.List[object]]::new()
-        foreach ($pr in $list) {
-          $sectionContent.Add([ordered]@{
-            type  = 'keyValue'
-            label = "PR #$($pr.prId): $($pr.title)"
-            pairs = [ordered]@{
-              Reason       = "$($pr.reason)"
-              'Was'        = if ($pr.priorState) { [string]$pr.priorState } else { '(new)' }
-              'Now'        = "$($pr.state)"
-              MergeStatus  = "$($pr.mergeStatus)"
-              Link         = [ordered]@{ type='link'; url=[string]$pr.webUrl; label="open PR #$($pr.prId)" }
-            }
-          }) | Out-Null
-        }
-        $content.Add([ordered]@{
-          type             = 'section'
-          title            = "$($pair.key) ($($list.Count))"
-          defaultCollapsed = ($pair.key -in @('Blocked on reviewers','Draft (stale)'))
-          content          = $sectionContent.ToArray()
-        }) | Out-Null
-      }
-
-      $content.Add([ordered]@{
-        type = 'markdown'
-        body = "Run id: ``$runId``  -  Dry run: ``$dryRunBool``  -  Force surface: ``$forceBool``"
-      }) | Out-Null
-
-      $entry = [ordered]@{
-        schemaVersion = '1'
-        id            = "my-prs-tracker-$runId"
-        type          = 'my-prs'
-        source        = 'my-prs-tracker'
-        title         = $title
-        subtitle      = $subtitle
-        severity      = $severity
-        icon          = 'git-pull-request'
-        tags          = @('PR','ZTS','my-prs','productivity')
-        groupId       = $groupId
-        pinned        = $pinned
-        content       = $content.ToArray()
-      }
-
-      $entry | ConvertTo-Json -Depth 100 -Compress
-    arguments:
-      - "{{diff-against-prior.output}}"
-      - "{{gate-noteworthy-activity.output}}"
-      - "{{push-to-todo.output}}"
-      - "{{param.dryRun}}"
-      - "{{param.forceSurface}}"
-      - "{{vars.actionViewGroupId}}"
-      - "{{orchestration.runId}}"
-    timeoutSeconds: 120
-
   - name: submit-actionview-entry
-    type: Orchestration
-    dependsOn: [build-actionview-entry]
-    when: "!empty({{build-actionview-entry.output}})"
-    orchestration: actionview-submit
-    parameters:
-      entryJson: "{{build-actionview-entry.output}}"
-      template: my-prs
-      groupId: "{{vars.actionViewGroupId}}"
-    # No inputHandlerPrompt: the parameters are already the exact shape the
-    # child expects; an LLM re-serialising the entry only burned minutes of the
-    # child's timeout budget. The 'when:' above skips this step whenever
-    # build-actionview-entry was condition-skipped on a no-op or dry run.
-    mode: sync
-    timeoutSeconds: 360
+    type: Script
+    dependsOn: [diff-against-prior, gate-noteworthy-activity]
+    when: "{{param.dryRun}} != true"
+    shell: pwsh
+    scriptFile: ../Shared/scripts/publish-pr-card.ps1
+    arguments: [health, "{{diff-against-prior.output}}"]
+    timeoutSeconds: 300
 
   - name: emit-daily-summary
     type: Script

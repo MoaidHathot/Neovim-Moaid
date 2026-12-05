@@ -5,21 +5,14 @@ version: 1.0.0
 tags: ["ZTS", "MSFT", "PR", "Code-Review", "dispatcher"]
 defaultModel: gpt-6-astra
 
-# Event-driven since Orchestra 0.10: the `ado-assigned-prs` watcher (declared in
-# ../../orchestra.watchers.json, fetcher Shared/watchers/fetch-active-prs.ps1 in `assigned`
-# mode) lists the active PRs I am asked to review (excluding my own) every 15 minutes and
-# launches one dispatcher run per PR whose change token moved - a new iteration was pushed,
-# the PR left draft, or someone other than me commented (e.g. the author replied to a review
-# thread). Dedup key = `<url>@<lastMergeSourceCommitId>|<isDraft>|<latest non-self comment>`.
-# This replaced the hourly pr-auto-reviewer fan-out that re-dispatched every PR each tick.
-# The Zakira / PowerReview state checks below are unchanged and still decide whether a review
-# is actually needed; pr-manual-reviewer keeps invoking this orchestration explicitly.
+# This watcher emits non-authored active PRs selected by personal or private repo rules,
+# including drafts. A verified mention updates the card even after this iteration was reviewed.
 trigger:
   type: watcher
   watcher: ado-assigned-prs
   enabled: true
   maxConcurrent: 3
-  catchup: from-now
+  catchup: all
   parameters:
     prData: "{{item}}"
     prUrl: "{{item.url}}"
@@ -88,8 +81,15 @@ mcps:
       - "{{vars.zakiraCategory}}"
 
 steps:
+  - name: surface-discovery
+    type: Script
+    shell: pwsh
+    scriptFile: ../Shared/scripts/publish-pr-card.ps1
+    arguments: [discovery, "{{param.prData}}", "", "{{param.mode}}"]
+
   - name: normalize-review-request
     type: Script
+    dependsOn: [surface-discovery]
     shell: pwsh
     script: |
         $ErrorActionPreference = 'Stop'
@@ -433,7 +433,8 @@ steps:
       Decision rules:
       - If forceReview is true, always dispatch review. Use reviewReason 'manual' unless a more specific input reason exists.
       - If mode is 'manual', prefer dispatching review unless forceReview is explicitly false and the user-provided input reason says otherwise.
-      - In auto mode, dispatch when there is no successful reviewed state, the stored iteration/source commit differs from the current PowerReview session, the state is failed, the in-review state is stale, or a human replied to a reviewer-agent-created thread.
+      - In auto mode, skip a fresh in-review state at the same iteration before applying the first-review rule. A mention on that iteration has already been surfaced on the card; it does not require a second concurrent six-agent review.
+      - Discovery has already checked eligibility. Optional/required assignment is NOT an additional gate. Every discovered non-authored PR, including a draft, gets an initial review. In auto mode, dispatch when there is no successful reviewed state, the stored iteration/source commit differs from the current PowerReview session, the state is failed, the in-review state is stale, or a human replied to a reviewer-agent-created thread.
       - Skip in auto mode when the PR was already reviewed at the current iteration/source commit and there are no unhandled reviewer-agent thread replies.
       - A reviewer-agent-created thread can be identified by PowerReview metadata such as author_name/agentName or by the hidden marker `<!-- powerreview-agent: <agent name> -->` in a comment/reply body.
       - For reviewer-agent thread replies, include reviewEvents with type, threadId, agentName, filePath, lineStart, latestReplyAuthor, latestReplyCreatedAt, and reason.
@@ -612,9 +613,18 @@ steps:
           $value = ConvertFrom-Json -InputObject $repaired -NoEnumerate -ErrorAction Stop
         }
 
+        # Identity and observed event belong to discovery, not to the review model.
+        if (-not [string]::IsNullOrWhiteSpace($args[1])) {
+          $original = ConvertFrom-Json -InputObject $args[1] -DateKind String
+          foreach ($k in @('eventToken','observedAt','repository','lastMergeSourceCommitId','title','id','url')) {
+            if ($original.PSObject.Properties[$k]) { $value | Add-Member -Force -NotePropertyName $k -NotePropertyValue $original.$k }
+          }
+          if ($original.PSObject.Properties['url']) { $value | Add-Member -Force -NotePropertyName prUrl -NotePropertyValue $original.url }
+        }
         ConvertTo-Json -InputObject $value -Compress -Depth 20
     arguments:
       - "{{prepare-review-dispatch.output}}"
+      - "{{param.prData}}"
     timeoutSeconds: 120
 
   - name: review-pr
@@ -623,12 +633,6 @@ steps:
     orchestration: pr-code-reviewer
     parameters:
       prData: "{{normalize-review-dispatch.output}}"
-    inputHandlerPrompt: |
-      Return ONLY a valid JSON object mapping parameter names to string values.
-      Preserve the parameter name `prData`.
-      The `prData` value must be a single canonical JSON object serialized as a string.
-      If the value contains extra prose or markdown, extract the JSON object.
-      Escape every literal backslash inside JSON string values so the `prData` string can be parsed by ConvertFrom-Json.
     mode: sync
     timeoutSeconds: 15300
 
