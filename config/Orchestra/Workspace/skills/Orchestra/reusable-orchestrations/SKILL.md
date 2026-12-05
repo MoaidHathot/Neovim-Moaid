@@ -42,6 +42,13 @@ If something is not listed here, it is not part of this skill — consult
 
 # Family A — State & output utilities
 
+### `teams-activity` — read incoming chats and selected channel threads
+
+Invoke synchronously for a newest-first `messages` array with timestamps, previews and Teams links.
+`consumer` isolates independent subscribers; pass `sinceUtc` for a non-consuming replay. See the
+[reader contract and filter examples](../../../orchestrations/Teams/README.md) for checkpoints,
+thread coverage and deferred acknowledgement (used by `inbox-triage`).
+
 ## 1. `actionview-submit` — publish entries to ActionView
 
 **File:** `config/Orchestra/Workspace/orchestrations/ActionView/actionview-submit.yaml`

@@ -13,7 +13,7 @@
     inbox, invisible to the tracker's retry/dead-letter rules, and with no summary.
 
     This tool reads the on-disk raindrop-processor execution artifacts to recover the
-    REAL child status (the dispatch-processor envelope's `status`), builds a
+    child status (native run metadata, or the dispatch envelope for legacy runs), builds a
     raindropId -> latest-child-status map, and for every state record currently
     marked "completed" whose latest processing actually FAILED, invokes
     reprocess-raindrop.ps1 to move it back to AI-Inbox, strip stale tags, clear the
@@ -72,7 +72,12 @@ function Get-DataJsonFromCliOutput {
     return ($span -replace '^\s*Data:\s*', '').Trim()
 }
 
-function Get-ChildStatus([string]$ExecutionDir) {
+function Get-ChildStatus([string]$ExecutionDir, $Run) {
+    # Native sync dispatch stores lineage separately. Its content is the child's own result,
+    # which may contain unrelated status words. Only parse envelopes from legacy runs.
+    $dispatch = $Run.stepRecords.'dispatch-processor'
+    if ($dispatch.childStatus) { return [string]$dispatch.childStatus }
+    if ($dispatch.childExecutionId) { return $null }
     $dp = Join-Path $ExecutionDir 'dispatch-processor-outputs.json'
     if (-not (Test-Path -LiteralPath $dp)) { return $null }
     try { $content = (Get-Content -LiteralPath $dp -Raw | ConvertFrom-Json).content } catch { return $null }
@@ -88,12 +93,12 @@ $latest = @{}   # rid -> @{ status; started; execId }
 foreach ($d in (Get-ChildItem -LiteralPath $ExecutionsRoot -Directory -ErrorAction SilentlyContinue)) {
     $rj = Join-Path $d.FullName 'run.json'
     if (-not (Test-Path -LiteralPath $rj)) { continue }
-    try { $run = Get-Content -LiteralPath $rj -Raw | ConvertFrom-Json } catch { continue }
+    try { $run = Get-Content -LiteralPath $rj -Raw | ConvertFrom-Json -DateKind String } catch { continue }
     $rid = [string]$run.parameters.raindropId
     if ([string]::IsNullOrWhiteSpace($rid)) { continue }
     $started = [datetime]::MinValue
     try { $started = [datetime]::Parse([string]$run.startedAt, [System.Globalization.CultureInfo]::InvariantCulture) } catch { }
-    $childStatus = Get-ChildStatus -ExecutionDir $d.FullName
+    $childStatus = Get-ChildStatus -ExecutionDir $d.FullName -Run $run
     if (-not $latest.ContainsKey($rid) -or $started -gt $latest[$rid].started) {
         $latest[$rid] = @{ status = $childStatus; started = $started; execId = $d.Name }
     }
@@ -119,6 +124,7 @@ foreach ($key in $keys) {
     if (-not $latest.ContainsKey($key)) { $skippedNoData++; continue }   # can't confirm -> leave alone
     $child = $latest[$key].status
     if (Test-Success $child) { $genuineCompleted++; continue }           # genuinely processed -> leave
+    if ($child -notin @('failed','faulted','error','errored','cancelled','canceled','timedout','timeout','terminated')) { $skippedNoData++; continue }
 
     $mislabeled.Add([pscustomobject]@{
         raindropId = $key
@@ -129,7 +135,7 @@ foreach ($key in $keys) {
 }
 
 Write-Host ""
-Write-Host "State scan: $($keys.Count) record(s) | genuine completed=$genuineCompleted | other status=$otherStatus | completed-without-history=$skippedNoData" -ForegroundColor DarkGray
+Write-Host "State scan: $($keys.Count) record(s) | genuine completed=$genuineCompleted | other status=$otherStatus | without-confirmed-outcome=$skippedNoData" -ForegroundColor DarkGray
 Write-Host "Completed-but-actually-FAILED (to move back to AI-Inbox): $($mislabeled.Count)" -ForegroundColor $(if ($mislabeled.Count) { 'Yellow' } else { 'Green' })
 foreach ($m in ($mislabeled | Sort-Object lastRun)) {
     Write-Host ("  {0,-12} child={1,-10} lastRun={2:u}  {3}" -f $m.raindropId, $m.childStatus, $m.lastRun, $m.title)

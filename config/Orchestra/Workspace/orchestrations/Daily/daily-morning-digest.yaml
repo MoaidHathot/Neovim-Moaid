@@ -629,7 +629,7 @@ steps:
       $date      = ConvertFrom-Json -InputObject $dateJson      -Depth 50 -ErrorAction Stop
       $meetings  = ConvertFrom-Json -InputObject $meetingsJson  -Depth 100 -ErrorAction Stop
       $briefs    = ConvertFrom-Json -InputObject $briefsJson    -Depth 100 -ErrorAction Stop
-      $summaries = ConvertFrom-Json -InputObject $summariesJson -Depth 100 -ErrorAction Stop
+      $summaries = ConvertFrom-Json -InputObject $summariesJson -Depth 100 -DateKind String -ErrorAction Stop
 
       $includeFullBriefsBool = [string]::Equals($includeFullBriefs.Trim(), 'true', [System.StringComparison]::OrdinalIgnoreCase)
 
@@ -642,10 +642,11 @@ steps:
         # run yet today" markdown. Otherwise pulls counts + hot items.
         param([string]$Heading, [string]$Category, [pscustomobject]$Tracker, [string]$LinkLabel)
         $body = [System.Collections.Generic.List[object]]::new()
-        if ($null -eq $Tracker -or -not $Tracker.found) {
+        $hasSnapshot = $null -ne $Tracker -and $Tracker.found -and $null -ne $Tracker.data
+        if (-not $hasSnapshot) {
           $body.Add([ordered]@{
             type = 'markdown'
-            body = "_$LinkLabel has not produced a summary yet today (category ``$Category``). When the tracker runs, its section here will light up automatically._"
+            body = "_No usable $LinkLabel summary was available for this digest (category ``$Category``)._"
           }) | Out-Null
         } else {
           $data = $Tracker.data
@@ -709,12 +710,25 @@ steps:
             }
           }
         }
-        return [ordered]@{
+        $section = [ordered]@{
           type    = 'section'
           title   = $Heading
-          defaultCollapsed = $false
+          id      = $LinkLabel
+          defaultCollapsed = (-not $hasSnapshot)
           content = $body.ToArray()
         }
+        # A new digest can include an older tracker snapshot. Report the source time,
+        # never today's digest generation time. Missing/zone-less timestamps stay unknown.
+        if ($hasSnapshot) {
+          foreach ($candidate in @($Tracker.data.rolledAt, $Tracker.lastModified)) {
+            $at = [DateTimeOffset]::MinValue
+            if ([string]$candidate -match '(Z|[+-]\d\d:\d\d)$' -and [DateTimeOffset]::TryParse([string]$candidate, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$at)) {
+              $section.evidence = [ordered]@{ source = "$LinkLabel snapshot"; observedAt = $at.ToString('o'); freshForSeconds = 86400 }
+              break
+            }
+          }
+        }
+        return $section
       }
 
       function Format-MeetingTime {
@@ -764,6 +778,8 @@ steps:
           type    = 'table'
           label   = "Meetings"
           columns = @('Time','Title','Organizer','Attendees','Link')
+          sortable = $true
+          filterable = ($rows.Count -ge 6)
           rows    = $rows
         }) | Out-Null
 
@@ -805,7 +821,7 @@ steps:
           $meetingsSection.Add([ordered]@{
             type    = 'section'
             title   = $meetingTitle
-            defaultCollapsed = $false
+            defaultCollapsed = (-not $entry.hasBrief)
             content = $nested.ToArray()
           }) | Out-Null
         }
@@ -842,7 +858,7 @@ steps:
       $severity = 'low'
       foreach ($name in @($trackers.PSObject.Properties.Name)) {
         $t = $trackers.$name
-        if (-not $t -or -not $t.found) { continue }
+        if (-not $t -or -not $t.found -or $null -eq $t.data) { continue }
         $d = $t.data
         $hot = 0
         foreach ($f in @('overdueCount','urgentCount','hotCount')) {

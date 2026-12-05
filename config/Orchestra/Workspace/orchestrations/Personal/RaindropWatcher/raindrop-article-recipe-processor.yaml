@@ -330,8 +330,8 @@ steps:
         content blocks:
           - keyValue 'Source' with: URL, Added at, Source medium = "article", Saved to (savedPath), Images saved (count from downloaded length)
           - section 'Recipe' containing a markdown block with the recipe body (which already embeds inline images)
-          - section 'Visual evidence' containing a markdown block listing each `downloaded` image as
-              "### <alt or 'image N'>" followed by `![<alt>](<fileUri>)`.
+          - section 'Visual evidence' (id `visual-evidence`, defaultCollapsed true) containing a `gallery`.
+              Keep every downloaded fileUri in images[].url and the original alt text (or 'image N') as alt and caption.
               Omit this section if `downloaded` is empty.
           - link 'Open original article'
           - link 'Open saved recipe' (file:// URI)
@@ -341,6 +341,7 @@ steps:
           - 'Reprocess'          -- include this action VERBATIM (substituting the templated values shown):
               {
                 "label": "Reprocess (move back to AI-Inbox)",
+                "effect": "Moves the bookmark back to AI-Inbox for a fresh analysis.",
                 "style": "default",
                 "confirmMessage": "Move this raindrop back to AI-Inbox and rerun the full analysis on the next tracker tick?",
                 "command": {

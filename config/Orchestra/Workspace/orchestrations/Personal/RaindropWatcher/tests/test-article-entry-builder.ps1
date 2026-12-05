@@ -62,6 +62,8 @@ Some prose with a second figure.
     Assert ($analysis -match 'A short deterministic test analysis') "Analysis section carries the synthesis markdown"
     $ve = $e.content | Where-Object { $_.title -eq 'Visual evidence' }
     Assert ($ve -and $ve.badge -eq '2 images') "Visual evidence section built from 2 inline images (badge='$($ve.badge)')"
+    Assert ($ve.defaultCollapsed -and $ve.content[0].type -eq 'gallery' -and $ve.content[0].images.Count -eq 2) 'gallery preserves both images behind a compact disclosure'
+    Assert ($ve.content[0].images[1].url -eq 'https://cdn.example.com/fig2.jpg' -and $ve.content[0].images[1].caption -eq 'figure two') 'gallery retains original URL and caption'
     Assert (($e.content | Where-Object { $_.type -eq 'keyValue' }).pairs.'Fetch mode' -eq 'http') "Source keyValue carries fetch mode"
     $reprocAction = $e.actions | Where-Object { $_.label -match 'Reprocess' }
     Assert ($reprocAction -and ($reprocAction.command.args -contains '555001')) "Reprocess action targets the raindrop id"

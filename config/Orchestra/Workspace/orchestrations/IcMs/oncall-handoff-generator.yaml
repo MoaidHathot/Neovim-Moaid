@@ -330,6 +330,7 @@ steps:
         - A markdown block with the pending items & recommendations section
         - A section for each active incident with severity-appropriate alert level
       - actions: Include a CLI action to open the handoff file if a path was saved
+      - Keep active risks expanded. Link known incident IDs to their supplied URLs, and use short copy cells for long file paths. This report does not ask the incoming engineer to answer anything.
 
       Save the entry JSON using orchestra_save_file with extension 'json'.
     userPrompt: |

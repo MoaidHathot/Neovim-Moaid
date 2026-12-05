@@ -822,7 +822,7 @@ steps:
            Open Questions.
         4. `table` block labelled 'Meetings' with columns: Time, Title,
            Organizer, My Items, Action Items, Decisions, Transcript,
-           Report File. One row per succeeded meeting.
+           Report File. One row per succeeded meeting. Make the table sortable and filterable for six or more rows; use short link labels for supplied report URLs. Keep the full-report injection contract below.
         5. A `section` titled 'Per-Meeting Details' containing one
            nested section per succeeded meeting:
              - `keyValue` 'Meeting' with Time, Organizer, Attendees

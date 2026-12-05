@@ -136,6 +136,7 @@ steps:
          - An alert block (level: success) announcing items are available
          - A table with columns: Product, Store, Price, Status — only for AVAILABLE items
          - For each available item, a link block with the product URL so the user can go buy it
+         - In the table, link the Product cell to its supplied URL and render availability as a success status cell. Include informational evidence on the table only if the check supplies an observation timestamp; do not invent one.
       9. actions:
          - 'Acknowledge' (style: primary) with a CLI command: program 'echo', args ['Acknowledged']
 

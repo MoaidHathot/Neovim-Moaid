@@ -10,8 +10,8 @@
 #      reasons (mixed-content / CSP), so entries that embed local-frame
 #      paths would render broken images otherwise. Data URIs render inline.
 #   3. Extract the entry `id`.
-#   4. Delete any prior entry with the same id (idempotent upsert).
-#   5. Add the (rewritten) entry.
+#   4. Validate and queue the (rewritten) entry under that stable ID. ActionView
+#      upserts active entries itself, preserving pins, edits and revision history.
 #
 # Safety caps prevent runaway entry sizes:
 #   - max -MaxInlineBytes of source-file bytes embedded per entry
@@ -31,7 +31,7 @@
 # Stderr: a JSON line with inlining stats (informational only).
 #
 # Exit codes:
-#   0  - add succeeded (delete may or may not have removed a prior entry)
+#   0  - validated entry queued
 #   1  - bad arguments / entry file unreadable / entry id missing
 #   2+ - non-zero ActionView add exit code (passed through)
 
@@ -166,14 +166,8 @@ if (-not $NoInline -and $inlineStats.inlined -gt 0) {
 [Console]::Error.WriteLine(($inlineStats | ConvertTo-Json -Compress))
 
 try {
-    # --- 3) Try to delete any prior entry with the same id ---------------
-    # Failure is expected on the first ever run (no such entry), so swallow.
-    & dnx ActionView.Cli --yes -- delete $entryId --force 2>$null | Out-Null
-    # Note: $LASTEXITCODE is non-zero here when the entry doesn't exist;
-    # that is fine, we treat it as a no-op. Do NOT propagate it.
-
-    # --- 4) Add the (possibly-rewritten) entry ---------------------------
-    & dnx ActionView.Cli --yes -- add --file $submitFile
+    # --wait waits for local validation only. Never delete the previous edition first.
+    & dnx ActionView.Cli --yes -- add --file $submitFile --wait
     $addExit = $LASTEXITCODE
 } finally {
     if ($submitFile -ne $EntryFile -and (Test-Path -LiteralPath $submitFile)) {

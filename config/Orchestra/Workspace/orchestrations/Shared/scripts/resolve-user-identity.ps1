@@ -24,6 +24,7 @@
 #   $args[2]   cacheKey          (default 'default')
 #   $args[3]   maxAgeHours       (default '24')
 #   $args[4]   forceRefreshRaw   (default 'false'; 'true' to bypass cache)
+#   $args[5]   skipCacheWrite    (default 'false'; set for read-only previews)
 #
 # Output JSON:
 #   {
@@ -50,6 +51,7 @@ $cacheKey        = if ($args.Count -gt 2 -and -not [string]::IsNullOrWhiteSpace(
 $maxAgeHours     = if ($args.Count -gt 3 -and -not [string]::IsNullOrWhiteSpace([string]$args[3])) { [int]$args[3] } else { 24 }
 $forceRefreshRaw = if ($args.Count -gt 4) { [string]$args[4] } else { 'false' }
 $forceRefresh    = [string]::Equals($forceRefreshRaw.Trim(), 'true', [System.StringComparison]::OrdinalIgnoreCase)
+$skipCacheWrite  = $args.Count -gt 5 -and $args[5] -eq 'true'
 
 if ([string]::IsNullOrWhiteSpace($dbPath)) {
     [Console]::Error.WriteLine("dbPath argument is required.")
@@ -134,6 +136,7 @@ if ([string]::IsNullOrWhiteSpace($upn)) {
 # Step 2: Graph /me for displayName + id (best-effort; az UPN is enough by itself).
 $displayName = $null
 $graphId = $null
+$mail = $null
 $source = 'az-only'
 
 # Read a token from env first (in-memory only); fall back to az.
@@ -155,6 +158,7 @@ if (-not [string]::IsNullOrWhiteSpace($token)) {
             -Headers @{ Authorization = "Bearer $token"; Accept = 'application/json' } `
             -TimeoutSec 15
         if ($meResp) {
+            if ($meResp.PSObject.Properties['mail']) { $mail = [string]$meResp.mail }
             if ($meResp.PSObject.Properties['displayName'] -and -not [string]::IsNullOrWhiteSpace([string]$meResp.displayName)) {
                 $displayName = [string]$meResp.displayName
             }
@@ -194,12 +198,14 @@ $result = [pscustomobject]@{
     uniqueName  = $upn
     displayName = $displayName
     id          = $graphId
+    mail        = $mail
     source      = $source
     resolvedAt  = $nowIso
     cacheAgeMin = $null
 }
 
 # Write to cache.
+if ($skipCacheWrite) { $result | ConvertTo-Json -Depth 10 -Compress; exit 0 }
 $payload = $result | ConvertTo-Json -Depth 10 -Compress
 $writeOut = & $dotnet dnx Zakira.Exchange --yes -- --db $dbPath edit $cacheCategory $cacheKey `
     --data $payload --author 'resolve-user-identity' --reason 'identity refresh' 2>&1

@@ -1014,6 +1014,7 @@ steps:
         return @(
           [ordered]@{
             label = 'Mark done'
+            effect = 'Marks this commitment complete in the meeting follow-up ledger.'
             style = 'success'
             onSuccess = 'keep'
             command = [ordered]@{
@@ -1030,6 +1031,7 @@ steps:
           },
           [ordered]@{
             label = 'Dismiss'
+            effect = 'Dismisses this tracked commitment; the meeting report is retained.'
             style = 'default'
             onSuccess = 'keep'
             command = [ordered]@{
@@ -1073,6 +1075,7 @@ steps:
         return [ordered]@{
           type    = 'section'
           title   = $titleText
+          id      = "item-$($Data.itemId)"
           defaultCollapsed = $false
           content = @(
             [ordered]@{ type='keyValue'; pairs=$kvPairs }
@@ -1110,7 +1113,7 @@ steps:
       if ($overdue.Count -gt 0) {
         $alertBody = "**$($overdue.Count) overdue item(s):**`n`n"
         foreach ($d in ($overdue | Select-Object -First 5)) {
-          $alertBody += "- **[${($d.priority)}]** $($d.action) _(due $($d.deadline))_`n"
+          $alertBody += "- **[$($d.priority)]** $($d.action) _(due $($d.deadline))_`n"
         }
         if ($overdue.Count -gt 5) {
           $alertBody += "- _...and $($overdue.Count - 5) more below._"

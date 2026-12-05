@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/MoaidHathot/orchestra/main/schemas/orchestration.schema.json
+name: teams-activity
+version: 1.0.0
+description: New incoming Teams messages and thread replies, newest first. Manual or callable by another orchestration. Read-only against Teams.
+tags: [teams, inbox, utility]
+inputs:
+  sinceUtc:
+    type: string
+    required: false
+    default: ""
+    description: ISO 8601 timestamp with offset. Explicit searches are replays and never move the checkpoint. Maximum lookback is seven days.
+  teamAllowlist:
+    type: string
+    required: false
+    default: ""
+    description: Comma-separated team names, globs or IDs. Alone, includes all channels in matching teams.
+  channelAllowlist:
+    type: string
+    required: false
+    default: ""
+    description: Comma-separated channel names, Team/Channel globs or channel IDs. Intersects teamAllowlist. Both empty means chats only.
+  excludeChats:
+    type: string
+    required: false
+    default: ""
+    description: Comma-separated chat IDs or topic globs. All other 1:1, group and meeting chats are included. Prefer IDs for untitled chats.
+  consumer:
+    type: string
+    required: false
+    default: manual
+    description: Independent checkpoint per consumer, account and filter set.
+  dryRun:
+    type: boolean
+    required: false
+    default: "false"
+    description: Preview without recording deliveries or changing the activity checkpoint.
+  batchSize:
+    type: number
+    required: false
+    default: "0"
+    description: Delivery limit (0 = all); additional results remain queued on incremental runs.
+  deferAck:
+    type: boolean
+    required: false
+    default: "false"
+    description: For consumers that acknowledge the returned receipt after durable downstream processing.
+steps:
+  - name: resolve-me
+    type: Script
+    shell: pwsh
+    scriptFile: ../Shared/scripts/resolve-user-identity.ps1
+    arguments: ["{{env.XDG_CONFIG_HOME}}/orchestra/zakira.db", "user-identity:cache", default, "24", "false", "{{param.dryRun}}"]
+  - name: activity
+    type: Command
+    dependsOn: [resolve-me]
+    command: python
+    arguments: [-B, teams_activity.py]
+    environment:
+      PYTHONIOENCODING: utf-8
+      TEAMS_SINCE: "{{param.sinceUtc}}"
+      TEAMS_TEAMS: "{{param.teamAllowlist}}"
+      TEAMS_CHANNELS: "{{param.channelAllowlist}}"
+      TEAMS_EXCLUDE: "{{param.excludeChats}}"
+      TEAMS_CONSUMER: "{{param.consumer}}"
+      TEAMS_BATCH: "{{param.batchSize}}"
+      TEAMS_PREVIEW: "{{param.dryRun}}"
+      TEAMS_DEFER: "{{param.deferAck}}"
+    stdin: "{{resolve-me.output}}"
+    maxOutputBytes: 0
+    timeoutSeconds: 2400

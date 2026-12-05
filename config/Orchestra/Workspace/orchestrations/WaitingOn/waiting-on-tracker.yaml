@@ -1157,7 +1157,7 @@ steps:
       $openItems = @($upserts | Where-Object { [string]$_.data.status -eq 'open' } | ForEach-Object { $_.data })
 
       # Group by recipient address.
-      $byRecipient = $openItems | Group-Object -Property { [string]$_.recipient }
+      $byRecipient = @($openItems | Group-Object -Property { [string]$_.recipient })
 
       $now = (Get-Date).ToUniversalTime()
       foreach ($d in $openItems) {
@@ -1186,6 +1186,7 @@ steps:
         return @(
           [ordered]@{
             label = 'Resolved'
+            effect = 'Closes this ask in the waiting-on ledger.'
             style = 'success'
             onSuccess = 'keep'
             command = [ordered]@{
@@ -1203,6 +1204,7 @@ steps:
           },
           [ordered]@{
             label = 'Dismiss'
+            effect = 'Dismisses only this tracked ask.'
             style = 'default'
             onSuccess = 'keep'
             command = [ordered]@{
@@ -1220,6 +1222,7 @@ steps:
           },
           [ordered]@{
             label = 'Not an ask'
+            effect = 'Dismisses this ask and teaches future runs to ignore similar asks for this recipient.'
             style = 'danger'
             onSuccess = 'keep'
             confirmMessage = 'Train the classifier to ignore similar messages from this recipient in future runs?'
@@ -1254,7 +1257,7 @@ steps:
           $pairs['Open thread'] = [ordered]@{ type='link'; url=[string]$Data.webLink; label='open in Outlook' }
         }
 
-        return [ordered]@{
+        $section = [ordered]@{
           type    = 'section'
           title   = $titleText
           defaultCollapsed = $false
@@ -1263,6 +1266,8 @@ steps:
           )
           actions = New-AskActions -LedgerKey ([string]$Data.zakiraKey)
         }
+        if ($Data.zakiraKey) { $section.id = 'ask-' + ([string]$Data.zakiraKey -replace '[^A-Za-z0-9_-]','-') }
+        return $section
       }
 
       function New-RecipientSection {
@@ -1290,7 +1295,7 @@ steps:
         return [ordered]@{
           type    = 'section'
           title   = "$headerName <$Recipient> ($($Asks.Count))"
-          defaultCollapsed = $false
+          defaultCollapsed = ($byRecipient.Count -gt 3 -and [string]$first.priority -ne 'urgent')
           content = $nested.ToArray()
         }
       }

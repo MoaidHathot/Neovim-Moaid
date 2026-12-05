@@ -102,7 +102,31 @@ Each diagnostic has a JSON `path` (e.g. `/content/3/type`), a stable `code` (`sc
 
 Examples for each: [references/content-blocks.md](references/content-blocks.md).
 
+## Compose for the reviewer
+
+**For scheduled reports, publish and continue.** Use `stat`, `table`, `keyValue`, `section`, media, and source links to make the result useful immediately. Preserve existing actions and describe their effects with `effect`. Use `evidence.observedAt` only when you have the actual source observation time. Don't turn an informational tracker into a `question` or `reviewList`, or add a human-response wait, unless the workflow explicitly requires a handoff.
+
+- **Lead with the decision.** For an inbox digest, show what needs attention and why. Use a few adjacent `stat` blocks for headline counts, a `table` for comparable items, and a `section` for each item that needs its own explanation or actions. Avoid repeating the whole table as expanded detail or giving every zero a headline.
+- **Keep supporting metadata one click away.** A `keyValue` is part of `content` and is visible by default. There is no top-level `metadata` bag. To start collapsed, put this block in `content` (the flag belongs on the **section**):
+
+  ```json
+  {
+    "type": "section", "title": "Run metadata", "defaultCollapsed": true,
+    "content": [{ "type": "keyValue", "pairs": {
+      "Run ID": "1847", "Commit": { "type": "copy", "value": "a3f8c2d9e1f0", "display": "a3f8c2d" }
+    } }]
+  }
+  ```
+
+  The section title remains visible; the browser remembers the reviewer's choice for that entry/section. Collapsed content is still stored, exported, and readable. Use `copy` with a short `display` for opaque IDs and `link` with a descriptive label for destinations. Keep any **required top-level template block** in place; collapse optional details, then validate.
+- **Make related entries easy to clean up.** Use a consistent `type`, stable producer `source`, and recognizable title (e.g. `Daily digest — 2026-12-02`). Use `groupId` plus a human-readable `groupLabel` for several entries about one PR or run. To revise one active item, use `update_entry` on its existing `id`. The dashboard exposes saved revisions under **Changes**.
+- **Put actions where the decision happens.** Put comment-specific actions in that comment's section and reserve the entry footer for whole-entry actions. Order the most useful actions first: in a narrow pane, a long footer shows the first two and groups the rest under **More actions**. Keep the recommendation and blockers visible; collapse IDs, source payloads and routine background, not the decision itself.
+
+See the [digest composition example](references/content-blocks.md#composition-tips) for a complete `content` arrangement.
+
 ## Actions — buttons the user clicks
+
+**Need the producer to pause and resume?** Use a `question` or `reviewList` instead of encoding reviewer decisions into shell commands. Stable IDs preserve human work; the producer claims the submitted response and records its outcome. Use evidence timestamps and effect descriptions for consequential decisions. See [interactive workflow authoring, delivery receipts, and producer handoffs](references/interactive-workflows.md).
 
 Each action declares a `command` (HTTP or CLI) and a post-execution behavior (`archive`, `keep`, or `delete`). Place actions at the entry level (`entry.actions[]`) or inside a `section` block (`block.actions[]`).
 
@@ -180,5 +204,6 @@ See [references/templates.md](references/templates.md).
 - **OnSuccess defaults to `archive`** and is applied when the background job **succeeds**. If the user should keep seeing the entry after acting (e.g., the section's "Post Comment" doesn't end the review), set `"onSuccess": "keep"`.
 - **Don't bake user-editable content into command args.** If the user needs to edit a value, either declare a `parameter` with `default` set to your draft, or mark the content block `"editable": true` and reference it with `{{content.self}}`/`{{content.ID}}` — never hard-code the draft into `args`/`body` strings.
 - **Pick a meaningful `source`.** It appears in the UI and is filterable. Use the producing tool's name (e.g., `"github-pr-bot"`, `"datadog-alerts"`).
+- **Republish an active stable ID directly.** Do not delete the previous entry first: that discards its revisions and can leave the queue empty if submission fails. Write inputs to `inbox` (or use the CLI/API), never to `active` under an arbitrary filename. In a synced queue, a device-suffixed conflict file is not a second addressable entry.
 - **Tags and `type` power saved views.** The dashboard can split the queue into lanes (e.g. Work vs Personal) by tag and/or type, with Any/All tag matching. Consistent `tags`/`type` make those views useful and let the user — or you, via `list_entries` (`view=`, `tags=`, `tagMode=`) — filter to one lane in a click.
 - **Local images need a consumer-side allowlist.** `file://` URLs in `image` blocks or markdown bodies only render if the directory holding the file is listed in the user's `actionview.json` under `fileAccess.allowedRoots`. If you're publishing entries that point at host-local files, either (a) write the images into a directory you know is already allowlisted, (b) document the path the user needs to add, or (c) prefer `http(s)://` / `data:` URLs to avoid the coordination entirely. See [references/content-blocks.md](references/content-blocks.md#image).

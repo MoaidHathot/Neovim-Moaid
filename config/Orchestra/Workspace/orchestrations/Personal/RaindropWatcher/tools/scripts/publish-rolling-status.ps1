@@ -1,10 +1,7 @@
 #!/usr/bin/env pwsh
-# Publishes (replaces) the single rolling `raindrop-watcher-status` ActionView
-# entry that summarizes the current health of the watcher.
+# Reports incomplete dead-letter delivery. Routine tick counts belong in the scheduler log.
 #
-# Pattern: list existing entries of type raindrop-watcher-status, delete each
-# one, then add a fresh one. ActionView has no native upsert, so this is the
-# canonical "one entry per type" pattern.
+# A validated stable-ID refresh preserves the reviewer's pin and revisions.
 #
 # This script is best-effort: failures are logged to stderr but the script
 # always returns 0 so a flaky ActionView install can't break the tracker tick
@@ -26,6 +23,7 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+. (Join-Path $PSScriptRoot 'failure-cards.ps1')
 
 function Try-ParseJson([string]$s) {
     if ([string]::IsNullOrWhiteSpace($s)) { return $null }
@@ -37,6 +35,12 @@ $listInbox   = Try-ParseJson $ListInboxJson
 $selection   = Try-ParseJson $SelectionJson
 $dispatch    = Try-ParseJson $DispatchJson
 $deadLetter  = Try-ParseJson $DeadLetterJson
+
+# Also protect callers which loaded the old, unconditional DAG before the YAML changed.
+if ($null -eq $deadLetter -or $deadLetter.ok -isnot [bool] -or $deadLetter.ok) {
+    @{ ok = $true; published = $false; reason = 'no delivery failure' } | ConvertTo-Json -Compress
+    return
+}
 
 $inboxCount       = if ($listInbox -and $listInbox.count) { [int]$listInbox.count } else { 0 }
 $dispatchedItems  = if ($dispatch -and $dispatch.dispatched) { @($dispatch.dispatched) } else { @() }
@@ -51,12 +55,10 @@ if ($deadLetter -and $deadLetter.deadLettered) {
     }
 }
 
+$movedCount = @($deadLetter.deadLettered | Where-Object { $_.moved }).Count
 $nowIso = (Get-Date).ToUniversalTime().ToString('o')
 
-$severity = 'low'
-if ($deadLetteredOk.Count -gt 0 -or $deadLetteredFail.Count -gt 0 -or $stuckItems.Count -gt 0) {
-    $severity = 'medium'
-}
+$severity = 'high' # reaching this point requires an explicit delivery failure
 
 $inboxCollectionId      = if ($bootstrap) { "$($bootstrap.inboxCollectionId)" } else { '' }
 $deadLetterCollectionId = if ($bootstrap) { "$($bootstrap.deadLetterCollectionId)" } else { '' }
@@ -72,11 +74,13 @@ $contentBlocks += @{
         'Dispatched this tick'     = "$($dispatchedItems.Count)"
         'Skipped'                  = "$($skippedItems.Count)"
         'Deferred to next tick'    = "$($deferredItems.Count)"
-        'Dead-lettered this tick'  = "$($deadLetteredOk.Count)"
+        'Dead-lettered this tick'  = "$movedCount"
         'Stuck-reclassified'       = "$($stuckItems.Count)"
         'Last tick at (UTC)'       = $nowIso
     }
 }
+
+if ($deadLetter.error) { $contentBlocks += @{ type='alert'; level='error'; label='Delivery error'; body=[string]$deadLetter.error } }
 
 if ($dispatchedItems.Count -gt 0) {
     $md = "Dispatched this tick:`n`n"
@@ -96,7 +100,8 @@ if ($deadLetteredOk.Count -gt 0 -or $deadLetteredFail.Count -gt 0) {
     }
     foreach ($d in $deadLetteredFail) {
         $errs = ($d.errors -join '; ')
-        $md += ('- FAILED `{0}` -- {1} (errors: {2})' -f $d.raindropId, $d.url, $errs) + "`n"
+        $what = if ($d.moved) { 'MOVED, delivery incomplete' } else { 'NOT MOVED' }
+        $md += ('- {0} `{1}` -- {2} (errors: {3})' -f $what, $d.raindropId, $d.url, $errs) + "`n"
     }
     $contentBlocks += @{
         type = 'section'; title = 'Dead-lettered (this tick)'
@@ -118,73 +123,40 @@ if ($stuckItems.Count -gt 0) {
 $actions = @()
 if ($inboxCollectionId) {
     $actions += @{ label = 'Open AI-Inbox'; style = 'default'; command = @{
-        type = 'cli'; program = 'cmd'; args = @('/c','start','','https://app.raindrop.io/my/' + $inboxCollectionId)
+        type = 'cli'; program = 'cmd'; args = @('/c','start','',"https://app.raindrop.io/my/$inboxCollectionId")
     }; onSuccess = 'keep' }
 }
 if ($deadLetterCollectionId) {
     $actions += @{ label = 'Open AI-DeadLetter'; style = 'default'; command = @{
-        type = 'cli'; program = 'cmd'; args = @('/c','start','','https://app.raindrop.io/my/' + $deadLetterCollectionId)
+        type = 'cli'; program = 'cmd'; args = @('/c','start','',"https://app.raindrop.io/my/$deadLetterCollectionId")
     }; onSuccess = 'keep' }
 }
 
 $entry = @{
     schemaVersion = '1'
-    type          = 'raindrop-watcher-status'
+    id            = 'raindrop-delivery-failure'
+    type          = 'raindrop-delivery-failure'
     source        = 'raindrop-tracker'
-    title         = "Raindrop watcher: $inboxCount pending, $($deadLetteredOk.Count) dead-lettered"
-    subtitle      = "Last tick: dispatched $($dispatchedItems.Count), skipped $($skippedItems.Count), deferred $($deferredItems.Count)"
+    title         = 'Raindrop dead-letter delivery incomplete'
+    subtitle      = "Inspect the failed delivery in the tracker run; $movedCount item(s) already moved."
     severity      = $severity
     icon          = 'activity'
-    tags          = @('raindrop','watcher','status')
+    tags          = @('raindrop','watcher','delivery-error')
     content       = $contentBlocks
     actions       = $actions
 }
 
-# --- Delete existing entries of this type ------------------------------------
-# ActionView's `list` command emits a fixed-width text table (no JSON option
-# as of this writing). We scrape the leftmost column for 32-hex-char IDs.
-try {
-    $listOut = & dnx ActionView.Cli --yes -- list --type raindrop-watcher-status 2>$null
-    if ($LASTEXITCODE -eq 0 -and $listOut) {
-        $lines = $listOut -split "`r?`n"
-        $idRegex = [regex]::new('^\s*([0-9a-fA-F]{32})\b')
-        $idsToDelete = @()
-        foreach ($line in $lines) {
-            $m = $idRegex.Match($line)
-            if ($m.Success) { $idsToDelete += $m.Groups[1].Value }
-        }
-        foreach ($eid in $idsToDelete) {
-            & dnx ActionView.Cli --yes -- delete $eid --force 2>$null | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-                Write-Warning "publish-rolling-status: failed to delete stale entry $eid (exit=$LASTEXITCODE); duplicates may accumulate"
-            }
-        }
-    }
-} catch {
-    Write-Warning "publish-rolling-status: error while listing/deleting old entries: $($_.Exception.Message)"
-}
-
-# --- Add the fresh entry -----------------------------------------------------
-$tmpFile = Join-Path $env:TEMP "raindrop-watcher-status-$([guid]::NewGuid().ToString('N')).json"
-try {
-    $entry | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $tmpFile -Encoding UTF8
-    & dnx ActionView.Cli --yes -- add --file $tmpFile 2>&1 | ForEach-Object { Write-Information $_ -InformationAction Continue }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Warning "publish-rolling-status: actionview add exit=$LASTEXITCODE"
-    }
-} catch {
-    Write-Warning "publish-rolling-status: add threw: $($_.Exception.Message)"
-} finally {
-    Remove-Item -LiteralPath $tmpFile -Force -ErrorAction Ignore
-}
+$published = $false
+try { Publish-RaindropNoticeCard $entry; $published = $true }
+catch { [Console]::Error.WriteLine("publish-rolling-status: $($_.Exception.Message)") }
 
 @{
-    ok                   = $true
+    ok                   = $published
     inboxCount           = $inboxCount
     dispatched           = $dispatchedItems.Count
     skipped              = $skippedItems.Count
     deferred             = $deferredItems.Count
-    deadLetteredThisTick = $deadLetteredOk.Count
+    deadLetteredThisTick = $movedCount
     deadLetterFailures   = $deadLetteredFail.Count
     stuckReclassified    = $stuckItems.Count
     severity             = $severity

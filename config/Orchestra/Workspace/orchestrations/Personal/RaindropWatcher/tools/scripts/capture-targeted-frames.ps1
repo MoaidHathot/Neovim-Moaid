@@ -163,7 +163,7 @@ if ($picks.Count -gt $MaxCap) {
 # and every other `&` URL before it). The analyze step in the processors has
 # used the same workaround since run c7289a4871dd.
 $timestamps = ($capped | ForEach-Object { $_.timestamp }) -join ','
-$cliOutLines = & dotnet dnx Zakira.Replay --yes -- frames $Source `
+$cliOutLines = & dotnet dnx Zakira.Replay@0.17.3 --yes -- frames $Source `
     --at $timestamps `
     --run-id $RunId `
     --output-format json `

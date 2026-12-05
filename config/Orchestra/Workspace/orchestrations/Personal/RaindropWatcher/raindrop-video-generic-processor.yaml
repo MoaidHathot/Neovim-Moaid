@@ -9,7 +9,7 @@ description: |
   step driven by Zakira.Replay's MCP, so genuinely visual moments
   ("look at this graph", a screenshot, a meme) can still be surfaced
   without doing a full vision pass.
-version: 1.1.1
+version: 1.1.2
 tags: ["personal", "raindrop", "auto", "video", "generic"]
 defaultModel: gpt-6-astra
 
@@ -66,7 +66,7 @@ steps:
       # --frames-per-minute requires an INTEGER (Zakira.Replay 0.14.x);
       # --allow-media-download covers sources yt-dlp can't directly resolve
       # (e.g. some YouTube videos with cookie/region issues).
-      $stdout = & dotnet dnx Zakira.Replay --yes -- analyze $url `
+      $stdout = & dotnet dnx Zakira.Replay@0.17.3 --yes -- analyze $url `
         --frame-strategy interval `
         --frames-per-minute 1 `
         --max-ai-frames 12 `
@@ -349,11 +349,9 @@ steps:
           - keyValue 'Source' with: URL, Added at, Original tags, Note
           - section 'Summary' containing a markdown block with the synthesized summary
           - section 'Visual evidence' -- ALWAYS include this section, never omit it.
-            Populate the markdown body using both the baseline frames AND the targeted captures:
-              * If `baselineFrames` (from read-artifacts) is non-empty: show them first under a sub-heading "### Baseline frames"
-                with each as `![<filename>](<fileUri>)` (one per line, 4-8 at most).
-              * If `captured` (from targeted-frame-capture) is non-empty: show them under "### Targeted frames"
-                with each as "**<timestamp>** -- <reason>" followed by `![<reason>](<fileUri>)`.
+            Set id `visual-evidence`, defaultCollapsed true. Inside the section use captioned `gallery` blocks:
+              * Baseline frames: keep the original fileUri as images[].url and filename as alt (4-8 at most).
+              * Targeted frames: keep every captured fileUri, timestamp and reason; use the timestamp and reason as the caption.
               * If BOTH are empty: include the section anyway with a small italic note explaining why,
                 e.g. "_No visual frames were captured for this video._ Possible causes: source media could not
                 be resolved by Zakira.Replay (yt-dlp / inline-media probes failed), or the transcript had no
@@ -365,6 +363,7 @@ steps:
           - 'Reprocess'     -- include this action VERBATIM (substituting the templated values shown):
               {
                 "label": "Reprocess (move back to AI-Inbox)",
+                "effect": "Moves the bookmark back to AI-Inbox for a fresh analysis.",
                 "style": "default",
                 "confirmMessage": "Move this raindrop back to AI-Inbox and rerun the full analysis on the next tracker tick?",
                 "command": {

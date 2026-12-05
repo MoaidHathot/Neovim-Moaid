@@ -15,7 +15,7 @@ description: |
   Synthesizes a session summary using the user's note as the analysis prompt
   (default ask when note is empty) and publishes a rich ActionView entry
   with chapters, key quotes, and inline targeted frames.
-version: 1.1.1
+version: 1.1.2
 tags: ["personal", "raindrop", "auto", "video", "session"]
 defaultModel: gpt-6-astra
 
@@ -62,7 +62,7 @@ steps:
       $runId = $args[1]
       $errLog = Join-Path ([System.IO.Path]::GetTempPath()) "zakira-replay-analyze-$runId.err"
 
-      $stdout = & dotnet dnx Zakira.Replay --yes -- analyze $url `
+      $stdout = & dotnet dnx Zakira.Replay@0.17.3 --yes -- analyze $url `
         --preset lecture `
         --ocr `
         --vision `
@@ -115,7 +115,7 @@ steps:
       if (-not $artifactDir -or -not (Test-Path -LiteralPath $artifactDir)) {
         throw "artifactDirectory missing or not on disk: $artifactDir"
       }
-      & dnx Zakira.Replay --yes -- chapters build $artifactDir --output-format json 2>$null
+      & dotnet dnx Zakira.Replay@0.17.3 --yes -- chapters build $artifactDir --output-format json 2>$null
       if ($LASTEXITCODE -ne 0) {
         # Soft fail: chapters are nice to have, not required.
         Write-Output (@{ ok = $false; reason = "chapters build exit $LASTEXITCODE" } | ConvertTo-Json -Compress)
@@ -384,11 +384,9 @@ steps:
           - section 'Key Quotes' containing a markdown block of timestamped quotes (linked via deep-links when possible)
           - section 'Action items' containing a markdown checklist
           - section 'Visual evidence' -- ALWAYS include this section, never omit it.
-            Populate the markdown body using both `baselineFrames` (from read-artifacts) and `captured` (from targeted-frame-capture):
-              * If `baselineFrames` is non-empty: show them first under sub-heading "### Slide-detected frames"
-                with each as `![<filename>](<fileUri>)` (cap at 8).
-              * If `captured` is non-empty: show them under "### Targeted frames"
-                with each as "**<timestamp>** -- <reason>" followed by `![<reason>](<fileUri>)`.
+            Set id `visual-evidence`, defaultCollapsed true. Inside the section use captioned `gallery` blocks:
+              * Slide-detected frames: images[].url is the original baseline fileUri, alt is the filename (cap at 8).
+              * Targeted frames: retain each captured fileUri, timestamp and reason; use timestamp and reason as the caption.
               * If BOTH are empty: include the section with a small italic note explaining why,
                 e.g. "_No visual frames were captured._ Possible causes: source media could not
                 be resolved by Zakira.Replay (yt-dlp / inline-media probes failed), or the transcript had no
@@ -400,6 +398,7 @@ steps:
           - 'Reprocess'       -- include this action VERBATIM (substituting the templated values shown):
               {
                 "label": "Reprocess (move back to AI-Inbox)",
+                "effect": "Moves the bookmark back to AI-Inbox for a fresh analysis.",
                 "style": "default",
                 "confirmMessage": "Move this raindrop back to AI-Inbox and rerun the full analysis on the next tracker tick?",
                 "command": {

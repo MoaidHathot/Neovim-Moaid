@@ -17,18 +17,11 @@ description: |
 
   Step order is intentionally: mark-processing -> route-rules -> infer-intent
   (only when the rules do not settle intent) -> classify -> dispatch-processor ->
-  verify-dispatch -> move-to-processed -> mark-completed ->
+  child-receipt -> move-to-processed -> mark-completed ->
   clear-failure-cards / processor-summary.
-  CRITICAL: `invoke_orchestration` (sync) does NOT throw when the child
-  fails -- it returns status="Failed" -- so `dispatch-processor` (an LLM
-  step) succeeds even for a failed child. Without a gate, move-to-processed
-  would then move a FAILED raindrop into AI-Processed and mark-completed
-  would record state="completed" (silent data loss: no summary/frames, item
-  wrongly out of the inbox and invisible to the tracker's retry/dead-letter
-  rules). `verify-dispatch` is a deterministic gate that parses the child's
-  status from the dispatch envelope and THROWS unless it is a success
-  status. Everything downstream (move-to-processed, mark-completed) depends
-  on verify-dispatch, so a failed child never reaches AI-Processed: the
+  The native sync Orchestration step awaits the child's actual terminal status.
+  Its output is never sent through a model to decide success. A small receipt
+  carries the child run ID and status to the state writer. On failure the
   raindrop stays in AI-Inbox, the failure hook flips state to "failed", and
   the tracker retries on the next tick (then dead-letters after maxAttempts).
   The raindrop is still moved into AI-Processed *before* mark-completed, so a
@@ -36,7 +29,7 @@ description: |
   After mark-completed, `clear-failure-cards` deletes any stale
   raindrop-error / raindrop-dead-letter ActionView card left over from an
   earlier failed attempt of the same raindrop (best-effort, never fails the run).
-version: 1.4.0
+version: 1.5.0
 tags: ["personal", "raindrop", "auto", "processor"]
 defaultModel: gpt-6-astra
 
@@ -101,20 +94,11 @@ defaultRetryPolicy:
 defaultStepTimeoutSeconds: 1800
 timeoutSeconds: 7200
 
-mcps:
-  # Zakira state writes moved to deterministic Script steps (mark-processing / mark-completed)
-  # that shell out to `dnx Zakira.Exchange` directly, so the `zakira` MCP is no longer
-  # referenced by any step. Only the remote `orchestra` data-plane MCP remains (used by
-  # dispatch-processor to invoke the child processor).
-  - name: orchestra
-    type: remote
-    endpoint: "{{server.url}}/mcp/data"
-
 hooks:
   - name: mark-failed-on-orchestration-failure
     on: orchestration.failure
     payload:
-      detail: standard
+      detail: full   # Includes childExecutionId and childOrchestrationName for the failed step.
       steps: failed
       includeRefs: true
     action:
@@ -286,7 +270,7 @@ steps:
             description: Other content, a product review, news, general how-to, or metadata too vague to establish a recipe or a session.
     timeoutSeconds: 180
 
-  # Keep classify.output's four fields for dispatch-processor and processor-summary.
+  # dispatch-processor consumes the deterministic processor name from classify.output.
   - name: classify
     type: Script
     dependsOn: [route-rules, infer-intent]
@@ -295,170 +279,42 @@ steps:
     arguments: ["{{route-rules.output}}", "{{infer-intent.output}}"]
 
   - name: dispatch-processor
-    type: Prompt
-    workingDirectory: "{{orchestration.tempDir}}"
+    type: Orchestration
     dependsOn: [classify]
-    systemPrompt: |
-      You are a dispatcher. Read the classification JSON, extract its
-      `processor` field, and call `invoke_orchestration` with mode="sync"
-      so the child's final output flows back. Pass these parameters
-      (every value is a STRING):
-
-        raindropId, url, title, note, noteHash, tags, addedAt,
-        recipesDirectory   (always pass; recipe processors require it,
-                            non-recipe processors will silently ignore it)
-
-      Return the child's executionId, status, and finalContent verbatim.
-      Report the child's status EXACTLY as invoke_orchestration returns it
-      (e.g. "Succeeded" or "Failed") -- never invent "Succeeded" for a child
-      that failed. A downstream deterministic gate parses this status.
-
-      The classification JSON is:
-        {{classify.output}}
-
-      Do not invent parameters. Do not call any other tool than
-      invoke_orchestration. Output ONLY the following JSON object and nothing
-      else -- no prose, no markdown fences:
-
-        {
-          "processor": "<name>",
-          "executionId": "<id>",
-          "status": "<child status verbatim>",
-          "finalContent": "<child output or error>"
-        }
-    userPrompt: |
-      Dispatch the chosen child orchestration synchronously.
-
-      Original raindrop:
-        raindropId       = {{param.raindropId}}
-        url              = {{param.url}}
-        title            = {{param.title}}
-        note             = {{param.note}}
-        noteHash         = {{param.noteHash}}
-        tags             = {{param.tags}}
-        addedAt          = {{param.addedAt}}
-        recipesDirectory = {{param.recipesDirectory}}
-
-      Wait for completion and return the result envelope described in the
-      system prompt.
-    mcps: [orchestra]
+    orchestration: "{{classify.output.processor}}"
+    mode: sync
+    parameters:
+      raindropId: "{{param.raindropId}}"
+      url: "{{param.url}}"
+      title: "{{param.title}}"
+      note: "{{param.note}}"
+      noteHash: "{{param.noteHash}}"
+      tags: "{{param.tags}}"
+      addedAt: "{{param.addedAt}}"
+      recipesDirectory: "{{param.recipesDirectory}}"
     timeoutSeconds: 5400
+    retry: { maxRetries: 0 } # One child per item attempt. The tracker owns item retries.
 
-  - name: verify-dispatch
+  - name: child-receipt
     type: Script
     shell: pwsh
-    dependsOn: [dispatch-processor]
-    # Deterministic success gate. `invoke_orchestration` (sync) returns status="Failed" WITHOUT
-    # throwing (Orchestra.Host/ChildOrchestrationLauncher), so dispatch-processor (an LLM step)
-    # succeeds even when the child failed. This step parses the child status out of the dispatch
-    # envelope and THROWS unless it is a success status -- fail-safe: anything we cannot positively
-    # confirm as success is treated as failure. move-to-processed and mark-completed depend on this
-    # step, so a failed child never reaches AI-Processed and never gets state="completed": the
-    # raindrop stays in AI-Inbox, the failure hook flips state to "failed", and the tracker retries
-    # (then dead-letters after maxAttempts). Retrying a genuine success is cheap and idempotent
-    # (cached Zakira.Replay run, upserted ActionView entry), so failing safe is the correct default.
+    dependsOn: [dispatch-processor, classify]
+    # Never infer success from a child's content (or from a restored pre-1.5 Prompt result).
     script: |
-      $ErrorActionPreference = 'Stop'
-      $raw = [string]$args[0]
-      if ([string]::IsNullOrWhiteSpace($raw)) { throw 'verify-dispatch: dispatch-processor produced no output; treating as failure.' }
-
-      $successStates = @('succeeded', 'completed', 'success', 'ok')
-      $failureStates = @('failed', 'faulted', 'error', 'errored', 'cancelled', 'canceled', 'timedout', 'terminated', 'skipped')
-
-      # --- 1) Structured envelope (preferred) ---------------------------------
-      $status = $null; $finalContent = $null; $executionId = $null; $obj = $null
-      try { $obj = $raw | ConvertFrom-Json -ErrorAction Stop } catch { $obj = $null }
-      if (-not $obj -and ($raw -match '(?s)```(?:json)?\s*(\{.*?\})\s*```')) {
-        try { $obj = $Matches[1] | ConvertFrom-Json -ErrorAction Stop } catch { $obj = $null }
+      $processor, $id, $status = $args
+      if ($status -cne 'succeeded' -or $id -notmatch '^[0-9a-f]{12}$') {
+        throw 'Missing a confirmed successful native child run. For a legacy run, retry from dispatch-processor.'
       }
-      if (-not $obj -and ($raw -match '(?s)(\{(?:[^{}]|\{[^{}]*\})*"status"(?:[^{}]|\{[^{}]*\})*\})')) {
-        try { $obj = $Matches[1] | ConvertFrom-Json -ErrorAction Stop } catch { $obj = $null }
-      }
-      if ($obj) {
-        if ($obj.PSObject.Properties['status'])       { $status = [string]$obj.status }
-        if ($obj.PSObject.Properties['finalContent']) { $finalContent = [string]$obj.finalContent }
-        if ($obj.PSObject.Properties['executionId'])  { $executionId = [string]$obj.executionId }
-      }
-      if (-not $status -and ($raw -match '"status"\s*:\s*"([^"]+)"'))   { $status = $Matches[1] }
-      if (-not $status -and ($raw -match 'status\s*\*\*([A-Za-z-]+)\*\*')) { $status = $Matches[1] }
-
-      # --- 2) Prose fallback --------------------------------------------------
-      # `invoke_orchestration` sometimes narrates the outcome instead of echoing
-      # the envelope, e.g.
-      #   "Child orchestration X invoked synchronously; executionId 4e8aefe6c1f3
-      #    completed with status "succeeded". Returning the result envelope verbatim."
-      # Run 51af7212aa5b threw on exactly that sentence even though child
-      # 4e8aefe6c1f3 had SUCCEEDED, which re-queued a raindrop that was already
-      # done. Collect every status-like word and let any failure word win, so a
-      # narrative mentioning both ("status succeeded but the run failed") still
-      # fails safe rather than being read as a success.
-      if (-not $status) {
-        $seen = @()
-        foreach ($m in [regex]::Matches($raw, '(?i)status\s*(?:[:=]|is|was|of)?\s*["'']?([A-Za-z]+)["'']?')) {
-          $w = $m.Groups[1].Value.Trim().ToLowerInvariant()
-          if ($successStates -contains $w -or $failureStates -contains $w) { $seen += $w }
-        }
-        if ($seen.Count -gt 0) {
-          $bad = $seen | Where-Object { $failureStates -contains $_ } | Select-Object -First 1
-          $status = if ($bad) { $bad } else { $seen[0] }
-        }
-      }
-
-      # --- 3) Last resort: ask the run history what the child actually did -----
-      # Only reached when the envelope carries no readable status at all. The
-      # per-run `run.json` on disk is the source of truth (the SQLite index is a
-      # derived sidecar), and `status` sits in its first few hundred bytes, so a
-      # bounded read beats parsing a multi-megabyte document.
-      if (-not $status) {
-        if (-not $executionId -and ($raw -match '(?i)execution\s*id\s*[:=]?\s*["'']?([0-9a-f]{8,32})')) { $executionId = $Matches[1] }
-        if ($executionId) {
-          $root = Join-Path $env:LOCALAPPDATA 'OrchestraHost\executions'
-          if (Test-Path -LiteralPath $root) {
-            $runFile = Get-ChildItem -LiteralPath $root -Directory -Recurse -Depth 2 -Filter "*_$executionId" -ErrorAction SilentlyContinue |
-                       ForEach-Object { Join-Path $_.FullName 'run.json' } |
-                       Where-Object { Test-Path -LiteralPath $_ } |
-                       Select-Object -First 1
-            if ($runFile) {
-              try {
-                $fs = [System.IO.File]::OpenRead($runFile)
-                try {
-                  $buf = New-Object byte[] 2048
-                  $read = $fs.Read($buf, 0, $buf.Length)
-                } finally { $fs.Dispose() }
-                $head = [System.Text.Encoding]::UTF8.GetString($buf, 0, $read)
-                if ($head -match '"status"\s*:\s*"([^"]+)"') { $status = $Matches[1] }
-              } catch { }
-            }
-          }
-        }
-      }
-
-      $norm = if ($status) { $status.Trim().ToLowerInvariant() } else { '' }
-      if ($successStates -notcontains $norm) {
-        $why = if ($status) { "child processing did not succeed (status='$status')" } else { 'could not determine child status from the dispatch envelope' }
-        if (-not [string]::IsNullOrWhiteSpace($finalContent)) {
-          $snippet = if ($finalContent.Length -gt 500) { $finalContent.Substring(0, 500) + ' ...[truncated]' } else { $finalContent }
-          $why += ". Child error: $snippet"
-        }
-        # Always show the envelope we could not read. Without this, an unknown
-        # shape can only be diagnosed by digging through the run folder by hand.
-        if (-not $status) {
-          $envSnippet = if ($raw.Length -gt 400) { $raw.Substring(0, 400) + ' ...[truncated]' } else { $raw }
-          $why += ". Raw dispatch envelope: $envSnippet"
-        }
-        throw "verify-dispatch: $why"
-      }
-      "{ `"ok`": true, `"childStatus`": `"$status`" }"
+      [ordered]@{ processor = $processor; executionId = $id; status = $status } | ConvertTo-Json -Compress
     arguments:
-      - "{{dispatch-processor.output}}"
-    # Was 60s. The last-resort branch walks the executions tree to resolve a
-    # child run by id, which is only reached for unparseable envelopes but can
-    # take a few seconds on a host with thousands of retained runs.
-    timeoutSeconds: 120
+      - "{{classify.output.processor}}"
+      - "{{dispatch-processor.executionId}}"
+      - "{{dispatch-processor.status}}"
+    retry: { maxRetries: 0 }
 
   - name: move-to-processed
     type: Script
-    dependsOn: [verify-dispatch]
+    dependsOn: [child-receipt]
     shell: pwsh
     script: |
       $ErrorActionPreference = 'Stop'
@@ -479,7 +335,7 @@ steps:
   - name: mark-completed
     type: Script
     shell: pwsh
-    dependsOn: [verify-dispatch, move-to-processed]
+    dependsOn: [child-receipt, move-to-processed]
     # Deterministic state write (previously an LLM Prompt). Runs AFTER move-to-processed, so a
     # timeout here would waste a successful, expensive analysis. Same get -> merge -> idempotent
     # upsert as mark-processing; lastProcessor / lastChildExecutionId are parsed from the
@@ -577,7 +433,7 @@ steps:
     arguments:
       - "{{param.raindropId}}"
       - "{{param.noteHash}}"
-      - "{{dispatch-processor.output}}"
+      - "{{child-receipt.output}}"
       - "{{env.XDG_CONFIG_HOME}}/orchestra/zakira.db"
       - "{{vars.zakiraCategory}}"
     timeoutSeconds: 120
@@ -648,30 +504,8 @@ steps:
       maxRetries: 0
 
   - name: processor-summary
-    type: Prompt
-    workingDirectory: "{{orchestration.tempDir}}"
-    dependsOn: [dispatch-processor, move-to-processed, mark-completed]
-    systemPrompt: |
-      You are a reporting assistant. Produce a short markdown summary of
-      this per-item processor run -- one paragraph then a tiny bullet list.
-    userPrompt: |
-      raindropId = {{param.raindropId}}
-      url        = {{param.url}}
-      title      = {{param.title}}
-
-      Classification:
-      {{classify.output}}
-
-      Child dispatch:
-      {{dispatch-processor.output}}
-
-      Move result:
-      {{move-to-processed.output}}
-
-      State update:
-      {{mark-completed.output}}
-
-      Write a short markdown report (no headings deeper than h3) with one
-      summary line + a bullet list. End with a line "Done." when everything
-      succeeded.
-    timeoutSeconds: 60
+    type: Transform
+    dependsOn: [child-receipt, move-to-processed, mark-completed]
+    template: |
+      Processed {{param.title}} (Raindrop {{param.raindropId}}).
+      Child: {{child-receipt.output.processor}} · {{child-receipt.output.executionId}} · {{child-receipt.output.status}}.

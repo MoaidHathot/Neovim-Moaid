@@ -241,6 +241,7 @@ steps:
       7. content blocks:
          - An alert block if any critical state changes occurred (severity escalation, state regression)
          - A summary table with columns: Incident ID, Label, State, Severity, Changes
+           Use the template label 'Changes Detected'. Make the table sortable and use link cells for IDs only when a canonical incident URL is available.
          - For each incident with changes, a section titled with the incident label containing:
            - A keyValue block with current state details
            - A markdown block listing the specific changes

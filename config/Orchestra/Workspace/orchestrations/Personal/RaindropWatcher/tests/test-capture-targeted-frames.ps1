@@ -124,7 +124,7 @@ try {
     Assert (@($r.Result.captured).Count -eq 3) "captured 3 of 3 picks (got $(@($r.Result.captured).Count))"
     Assert ($r.Result.budget -eq 'captured 3 of 5') "budget string reports 3 of 5"
     Assert ($r.CliInvoked) "Zakira.Replay CLI was invoked"
-    Assert ($r.CliArgs[0] -eq 'dnx' -and $r.CliArgs[1] -eq 'Zakira.Replay') "invoked as 'dotnet dnx Zakira.Replay ...' (real dotnet.exe, not the dnx.cmd shim)"
+    Assert ($r.CliArgs[0] -eq 'dnx' -and $r.CliArgs[1] -eq 'Zakira.Replay@0.17.3') 'invoked through dotnet.exe with the FFmpeg-compatible Replay version'
     Assert ($r.CliArgs -contains $ampUrl) "full URL including '&t=1s' arrives as ONE argument"
     $atIdx = [Array]::IndexOf($r.CliArgs, '--at')
     Assert ($atIdx -ge 0 -and $r.CliArgs[$atIdx + 1] -eq '00:05:18,00:09:38,00:13:42') "--at carries the comma-joined timestamps in order"

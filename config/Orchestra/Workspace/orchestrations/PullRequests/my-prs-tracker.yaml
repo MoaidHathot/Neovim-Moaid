@@ -875,8 +875,10 @@ steps:
       $content.Add([ordered]@{
         type     = 'table'
         label    = 'My active PRs'
+        id       = 'active-prs'
         columns  = @('Id','Title','State','MergeStatus','Draft','Link')
         sortable = $true
+        filterable = ($rows.Count -ge 6)
         rows     = $rows
       }) | Out-Null
 
@@ -889,6 +891,7 @@ steps:
         @{ key = 'Ready to complete';   list = ($diff.prs | Where-Object { $_.state -eq 'ready-to-complete'   }) },
         @{ key = 'Draft (stale)';       list = ($diff.prs | Where-Object { $_.state -eq 'draft-stale'         }) }
       )) {
+        if ($null -eq $pair.list) { continue }
         $list = @($pair.list)
         if ($list.Count -eq 0) { continue }
         $sectionContent = [System.Collections.Generic.List[object]]::new()
@@ -908,7 +911,7 @@ steps:
         $content.Add([ordered]@{
           type             = 'section'
           title            = "$($pair.key) ($($list.Count))"
-          defaultCollapsed = $false
+          defaultCollapsed = ($pair.key -in @('Blocked on reviewers','Draft (stale)'))
           content          = $sectionContent.ToArray()
         }) | Out-Null
       }

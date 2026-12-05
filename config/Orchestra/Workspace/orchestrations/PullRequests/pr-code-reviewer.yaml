@@ -983,6 +983,12 @@ steps:
          - 'Delete All' (danger, powerreview comment delete-all --author ai, onSuccess: archive)
       6. Severity: high if needs-work/critical, medium if approved-with-suggestions, low if approved
 
+      Keep this a published report with the existing PowerReview commands. Make Review Summary sortable;
+      use copy cells for full commit/draft IDs (short display only) and a real `diff` block for a unified hunk.
+      Keep blockers and new comments visible; collapse carried-over background and the full report.
+      Describe existing actions with `effect`: Approve stages a draft, Submit Review posts all pending drafts,
+      and Approve PR casts a vote. Keep draft UUIDs, editable text references and command arguments unchanged.
+
       Save the JSON using orchestra_save_file. Output ONLY the raw JSON.
     mcps: [powerreview]
     skillDirectories:

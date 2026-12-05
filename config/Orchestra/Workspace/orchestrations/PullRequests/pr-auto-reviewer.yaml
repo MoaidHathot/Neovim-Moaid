@@ -504,6 +504,7 @@ steps:
       5. severity: 'high' if any reviews failed, 'medium' if reviews were dispatched, 'low' if all skipped (nothing to do)
       6. tags: ['pr-review', 'auto-review', 'ZTS']
       7. content blocks: include an alert block if any reviews failed, a summary table (PR ID | Title | Author | Action | Outcome), a Dispatcher Results section, a Skipped PRs section if any were skipped, and a Failed Dispatches section if any failed.
+         Make the table sortable and filterable for long runs. Link supplied PR URLs in their ID cells and use status cells for outcomes. Keep failures open; start Skipped PRs collapsed. Dispatch success means launched, not review completed.
       8. actions:
          - 'View PRs' (style: primary)
          - 'Dismiss' (style: default)

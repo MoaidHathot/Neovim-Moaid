@@ -8,6 +8,7 @@
 			"ui": { "title": "ActionView", "url": "http://localhost:5180" },
 			"arguments": [
 				"ActionView.Api",
+				"--no-http-cache",
 				"--yes"
 			],
 			"required": false,

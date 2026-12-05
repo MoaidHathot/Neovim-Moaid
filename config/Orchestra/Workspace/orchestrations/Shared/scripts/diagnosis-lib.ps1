@@ -514,6 +514,7 @@ function New-DiagnosisActionViewEntry {
         param([string]$Signature)
         return [ordered]@{
             label          = 'Apply Fix'
+            effect         = 'Launches a fixer for this failure. Launch does not confirm the fix or verification run succeeded.'
             style          = 'primary'
             confirmMessage = "Apply the suggested fix to '$name'. This edits the dotfile YAML in your workspace (Orchestra recompiles the internal copy automatically; no git commit). Add notes below to steer the fix."
             parameters     = @(
@@ -566,6 +567,12 @@ function New-DiagnosisActionViewEntry {
             '-Action', $Action, '-OrchestrationName', $name, '-Signature', $Signature) + $commonMarkArgs + $extra
         return [ordered]@{
             label          = $Label
+            effect         = switch ($Action) {
+                'fixed'     { 'Marks this failure fixed in the diagnosis ledger; recurrence can reopen it.' }
+                'dismissed' { 'Suppresses this failure signature on future runs.' }
+                'rerun'     { 'Launches a verification run; check the resulting run for completion.' }
+                'revert'    { 'Restores the orchestration file from the saved backup.' }
+            }
             style          = $Style
             confirmMessage = $Confirm
             parameters     = $params
@@ -643,7 +650,7 @@ function New-DiagnosisActionViewEntry {
         $sec.Add([ordered]@{
                 type  = 'keyValue'
                 pairs = [ordered]@{
-                    'Signature'   = $sig
+                    'Signature'   = [ordered]@{ type='copy'; value=$sig; display=$sig.Substring(0,[Math]::Min(12,$sig.Length)) }
                     'Fix target'  = [string]$f.fixTarget
                     'Confidence'  = [string]$f.confidence
                     'Occurrences' = "$([int]$f.occurrences)"
@@ -681,6 +688,7 @@ function New-DiagnosisActionViewEntry {
         $content.Add([ordered]@{
                 type            = 'section'
                 title           = $secTitle
+                id              = "failure-$sig"
                 badge           = $badge
                 defaultCollapsed = $false
                 content         = $sec.ToArray()

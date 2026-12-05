@@ -377,7 +377,7 @@ steps:
         Confidence = $confidence
       }
       if ($rollout.hasRolloutLink) {
-        $detailsPairs["RolloutLink"] = [string]$rollout.rolloutLink
+        $detailsPairs["RolloutLink"] = [ordered]@{ type='link'; url=[string]$rollout.rolloutLink; label='Open rollout' }
       }
 
       $contentBlocks = [System.Collections.Generic.List[object]]::new()
@@ -389,6 +389,7 @@ steps:
       [void]$contentBlocks.Add([ordered]@{
         type  = "markdown"
         label = "Report"
+        id    = "investigation-report"
         body  = ($markdownLines -join "`n")
       })
       if (-not [string]::IsNullOrWhiteSpace([string]$normalized.pipelineUrl)) {
@@ -410,6 +411,9 @@ steps:
         tags          = $tagsList.ToArray()
         groupId       = $groupId
         content       = $contentBlocks.ToArray()
+      }
+      if ($investigation.pipeline.definitionName -and $investigation.pipeline.runNumber) {
+        $entry.groupLabel = "Pipeline $($investigation.pipeline.definitionName) - run $($investigation.pipeline.runNumber)"
       }
 
       $result = [ordered]@{

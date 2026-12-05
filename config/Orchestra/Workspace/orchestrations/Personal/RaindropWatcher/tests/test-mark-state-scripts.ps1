@@ -99,10 +99,10 @@ function Get-Record {
 
 $markProcessing = Get-StepScript -YamlPath $ProcessorYaml -StepName 'mark-processing'
 $markCompleted  = Get-StepScript -YamlPath $ProcessorYaml -StepName 'mark-completed'
-$verifyDispatch = Get-StepScript -YamlPath $ProcessorYaml -StepName 'verify-dispatch'
+$receipt = Get-StepScript -YamlPath $ProcessorYaml -StepName 'child-receipt'
 $sbProcessing = [scriptblock]::Create($markProcessing)
 $sbCompleted  = [scriptblock]::Create($markCompleted)
-$sbVerify     = [scriptblock]::Create($verifyDispatch)
+$sbReceipt    = [scriptblock]::Create($receipt)
 
 $tmpRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("raindrop-marktest-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmpRoot -Force | Out-Null
@@ -143,7 +143,7 @@ try {
     Assert ($rp.Obj.title.Contains([char]233)) "after mark-processing: non-ASCII char (e-acute) survived read->merge->write"
 
     # mark-completed args: rid,noteHash,dispatchJson,db,category
-    $dispatch = '{"processor":"raindrop-video-generic-processor","executionId":"child-777","status":"Completed"}'
+    $dispatch = & $sbReceipt 'raindrop-video-generic-processor' 'fedcba987654' 'succeeded'
     & $sbCompleted $rid $noteHash $dispatch $db $category | Out-Null
     $rc = Get-Record -Db $db -Key $rid
     Assert ($rc.Parsed) "after mark-completed: record parses as JSON"
@@ -151,7 +151,7 @@ try {
     Assert ($rc.Obj.status -eq 'completed') "after mark-completed: status=completed (got '$($rc.Obj.status)')"
     Assert (-not [string]::IsNullOrWhiteSpace($rc.Obj.completedAt)) "after mark-completed: completedAt set"
     Assert ($rc.Obj.lastProcessor -eq 'raindrop-video-generic-processor') "after mark-completed: lastProcessor parsed from dispatch"
-    Assert ($rc.Obj.lastChildExecutionId -eq 'child-777') "after mark-completed: lastChildExecutionId parsed from dispatch"
+    Assert ($rc.Obj.lastChildExecutionId -eq 'fedcba987654') "after mark-completed: native child run ID preserved"
     Assert ($rc.Obj.queuedAt -eq $queuedAt) "after mark-completed: queuedAt STILL preserved"
     Assert ($rc.Obj.firstSeenAt -eq $firstSeenAt) "after mark-completed: firstSeenAt STILL preserved"
     Assert ([int]$rc.Obj.attempts -eq 1) "after mark-completed: attempts STILL 1 (preserved)"
@@ -250,50 +250,42 @@ try {
     $stillOk = Get-Record -Db $db -Key '900000001'
     Assert ($stillOk.Parsed -and $stillOk.Obj.status -eq $reprocRunAgain.Obj.status) "repair: idempotent -- already-valid record unchanged on re-run"
 
-    # === Scenario 6: verify-dispatch success gate ============================
-    # The gate must THROW on any non-success child status (so move-to-processed
-    # never runs) and PASS only on a confirmed success. Fail-safe: unparseable
-    # or missing status => treated as failure.
-    Write-Host "`n[6] verify-dispatch gate: fail-safe success detection" -ForegroundColor Cyan
-    function Test-Gate([string]$envelope) {
-        try { $null = & $sbVerify $envelope 2>$null; return $false }  # $false = did not throw
-        catch { return $true }                                        # $true  = threw
-    }
-    $envSucceeded = '{"processor":"raindrop-video-generic-processor","executionId":"abc","status":"Succeeded","finalContent":"ok"}'
-    $envCompleted = '{"processor":"p","executionId":"abc","status":"completed","finalContent":"ok"}'
-    $envFailed    = '{"processor":"p","executionId":"abc","status":"Failed","finalContent":"Zakira.Replay analyze failed (exit 1): yt-dlp missing"}'
-    $envProseFail = "The child ``p`` ran to completion with status **failed**.`n`n``````json`n{`n  `"processor`": `"p`",`n  `"status`": `"failed`",`n  `"finalContent`": `"boom`"`n}`n``````"
-    Assert ((Test-Gate $envSucceeded) -eq $false) "gate: PASSES on status=Succeeded"
-    Assert ((Test-Gate $envCompleted) -eq $false) "gate: PASSES on status=completed (case-insensitive)"
-    Assert ((Test-Gate $envFailed) -eq $true)     "gate: THROWS on status=Failed (strict JSON)"
-    Assert ((Test-Gate $envProseFail) -eq $true)  "gate: THROWS on failed child even with prose-wrapped JSON envelope"
-    Assert ((Test-Gate '') -eq $true)             "gate: THROWS (fail-safe) on empty dispatch output"
-    Assert ((Test-Gate 'the child ran fine, all good') -eq $true) "gate: THROWS (fail-safe) when no parseable status is present"
-    Assert ((Test-Gate '{"status":"Cancelled"}') -eq $true) "gate: THROWS on status=Cancelled"
+    # A legacy Prompt checkpoint that reports success has no native child identity.
+    $rejected = $false
+    try { $null = & $sbReceipt 'processor' '{{dispatch-processor.executionId}}' 'succeeded' } catch { $rejected = $true }
+    Assert $rejected 'move requires a native child receipt even when restoring a legacy dispatch result'
 
     # === Scenario 7: reconcile-false-completions detection ===================
     # A 'completed' record whose latest execution shows the child FAILED must be
     # flagged; a 'completed' record whose child SUCCEEDED must be left alone.
     Write-Host "`n[7] reconcile-false-completions: flags completed-but-failed, spares genuine success" -ForegroundColor Cyan
-    $ridOk = '900000701'; $ridBad = '900000702'
-    foreach ($pair in @(@($ridOk,'ok'), @($ridBad,'bad'))) {
+    $ridOk = '900000701'; $ridBad = '900000702'; $ridUnknown = '900000703'
+    foreach ($pair in @(@($ridOk,'ok'), @($ridBad,'bad'), @($ridUnknown,'unknown'))) {
         $seed = [ordered]@{ raindropId = $pair[0]; status = 'completed'; title = "recon-$($pair[1])" } | ConvertTo-Json -Compress
         & $dotnet dnx Zakira.Exchange --yes -- --db $db create $category $pair[0] --data $seed --tags completed 2>&1 | Out-Null
     }
     $execRoot = Join-Path $tmpRoot 'exec'
     function New-FakeExec([string]$Root,[string]$Rid,[string]$ChildStatus,[string]$Started) {
         $d = Join-Path $Root ("run_" + $Rid); New-Item -ItemType Directory -Path $d -Force | Out-Null
-        @{ parameters = @{ raindropId = $Rid }; startedAt = $Started; status = 'Succeeded' } | ConvertTo-Json -Compress |
+        $run = @{ parameters = @{ raindropId = $Rid }; startedAt = $Started; status = 'Succeeded' }
+        if ($Rid -in @($ridOk,$ridUnknown)) {
+            $step = @{ childExecutionId = 'fedcba987654' }
+            if ($Rid -eq $ridOk) { $step['childStatus'] = 'Succeeded' }
+            $run['stepRecords'] = @{'dispatch-processor' = $step}
+        }
+        $run | ConvertTo-Json -Depth 5 -Compress |
             Set-Content -LiteralPath (Join-Path $d 'run.json') -Encoding utf8
         @{ content = "envelope: {`"processor`":`"p`",`"status`":`"$ChildStatus`",`"finalContent`":`"x`"}" } | ConvertTo-Json -Compress |
             Set-Content -LiteralPath (Join-Path $d 'dispatch-processor-outputs.json') -Encoding utf8
     }
-    New-FakeExec -Root $execRoot -Rid $ridOk  -ChildStatus 'succeeded' -Started '2026-07-15T00:00:00Z'
+    New-FakeExec -Root $execRoot -Rid $ridOk  -ChildStatus 'failed'    -Started '2026-07-15T00:00:00Z'
     New-FakeExec -Root $execRoot -Rid $ridBad -ChildStatus 'failed'    -Started '2026-07-15T00:00:00Z'
+    New-FakeExec -Root $execRoot -Rid $ridUnknown -ChildStatus 'failed' -Started '2026-07-15T00:00:00Z'
     $reconOut = (& pwsh -NoProfile -File $ReconcileScript -Database $db -ExecutionsRoot $execRoot 2>&1 | Out-String)
     Assert ($reconOut -match "FAILED[^\n]*:\s*1") "reconcile: reports exactly 1 completed-but-failed record"
     Assert ($reconOut -match [regex]::Escape($ridBad)) "reconcile: flags the failed-child record ($ridBad)"
     Assert ($reconOut -notmatch ("(?m)^\s*" + [regex]::Escape($ridOk) + "\s")) "reconcile: does NOT flag the genuine-success record ($ridOk)"
+    Assert ($reconOut -notmatch ("(?m)^\s*" + [regex]::Escape($ridUnknown) + "\s")) 'reconcile: does not reprocess an unconfirmed native run based on child content'
     Assert ($reconOut -match 'dry-run') "reconcile: dry-run by default (no data mutated)"
 }
 finally {

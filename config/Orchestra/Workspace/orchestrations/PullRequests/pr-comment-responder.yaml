@@ -720,6 +720,11 @@ steps:
          - 'Delete All' (danger, onSuccess: archive)
       9. Severity: medium if code fixes exist, low if only replies, high if errors occurred
 
+      Use short-display copy cells for IDs and a link cell for PR URL, preserving the full underlying values.
+      Render unified proposal diffs as `diff` blocks. Keep the reply and its actions together.
+      Add `effect` text distinguishing approval of a local draft/proposal from submitting pending operations remotely.
+      Do not change any button command, draft UUID, parameter or editable content reference.
+
       Save the JSON using orchestra_save_file. Output ONLY the raw JSON.
     mcps: [powerreview]
     skillDirectories:

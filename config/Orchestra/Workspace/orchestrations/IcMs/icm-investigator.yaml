@@ -220,6 +220,7 @@ steps:
          - A section 'Evidence' with a markdown block of key log excerpts
          - A section 'Recommendations' with a markdown block listing prioritized next steps
          - A section 'Queries Used' with a markdown block listing the KQL queries for reproducibility
+         Keep the cause and recommended next step visible. Make the metrics table sortable and start raw excerpts and Queries Used collapsed. Link to the incident only when its canonical URL is supplied.
       8. actions:
          - 'Open IcM' (style: primary) linking to the IcM portal URL
          - 'Dismiss' (style: default)

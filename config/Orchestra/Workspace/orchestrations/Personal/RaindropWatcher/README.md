@@ -14,10 +14,9 @@ State per raindrop is persisted in **Zakira.Exchange** under the
 existing `icm-investigator` orchestrations. Failures are surfaced as a
 `raindrop-error` ActionView entry via an orchestration-failure hook;
 permanent failures (after `maxAttempts`) additionally produce a
-`raindrop-dead-letter` entry (severity=critical). Every tracker tick also
-refreshes a single rolling `raindrop-watcher-status` entry that summarises
-inbox / dispatched / dead-lettered counts so you have a one-glance health
-indicator.
+`raindrop-dead-letter` entry (severity=critical). Routine tick counts stay in
+the scheduler log. Only an incomplete dead-letter delivery produces a
+tracker-level diagnostic in ActionView.
 
 ## Core contract: in `AI-Inbox` = will be processed
 
@@ -144,15 +143,17 @@ RaindropWatcher/
 |       +- save-recipe.ps1               # write recipe md to recipes dir
 |       +- save-article-images.ps1       # download chosen article images into <recipesDir>/<slug>-images/
 |       +- capture-targeted-frames.ps1   # CLI-driven targeted frame capture (replaces MCP approach)
-|       +- submit-actionview-upsert.ps1  # delete-then-add ActionView entry by stable id
+|       +- submit-actionview-upsert.ps1  # inline local images and republish the stable entry ID
 |       +- reprocess-raindrop.ps1        # one-shot reprocess helper (move back + clear state + dismiss AV entries)
 |       +- hook-mark-failed.ps1          # orchestration.failure hook (throws on internal failure)
+|       +- failure-cards.ps1             # resolve linked child diagnostics and publish validated notices by stable ID
 |       +- dead-letter-process.ps1       # moves dead-letter items, marks Zakira, publishes ActionView entry
-|       +- publish-rolling-status.ps1    # tick-end: replaces the single rolling raindrop-watcher-status entry
+|       +- publish-rolling-status.ps1    # exception only: incomplete dead-letter delivery
 +- skills/
 |   +- raindrop-router/SKILL.md          # legacy Prompt baseline used by the replay
 +- tests/
     +- classify-pilot/                   # classifier replay and routing contract tests
+    +- test-failure-delivery.py          # isolated hook, collection move, state and notification failures
     +- test-raindrop-cli.ps1             # arg-parsing / error-path smoke tests
     +- test-raindrop-cli-integration.ps1 # full CLI exercised against a mock raindrop.io
     +- test-raindrop-cli-tokens.ps1      # DPAPI round-trip + legacy migration tests
@@ -165,10 +166,12 @@ $XDG_CONFIG_HOME/actionview/templates/
     +- raindrop-article.json
     +- raindrop-error.json               # one per orchestration.failure hook fire
     +- raindrop-dead-letter.json         # one per item that exhausted maxAttempts
-    +- raindrop-watcher-status.json      # exactly one entry total; replaced each tick
+    +- raindrop-watcher-status.json      # historical cards only; the tracker no longer publishes this type
 ```
 
 ## Visual evidence pipeline
+
+The three video processors and the targeted-frame helper use `dotnet dnx Zakira.Replay@0.17.3`. This pins the FFmpeg frame-timing fix even when `dnx` has cached an older version. The package must be available to the host from its configured NuGet sources.
 
 Two-stage frame capture for **video** processors (recipe / session / generic):
 
@@ -376,10 +379,9 @@ pwsh -File tests/test-raindrop-cli-tokens.ps1
   `<recipesDir>/<recipe-slug>-images/`. Article-generic embeds remote
   URLs only (no download).
 
-- **Rolling watcher health entry**: every tracker tick replaces the single
-  `raindrop-watcher-status` ActionView entry with fresh counts. Use it as
-  your "is the watcher healthy?" glance. Severity escalates to `medium`
-  whenever anything was dead-lettered or stuck-reclassified this tick.
+- **Watcher health**: inspect `tracker-summary` in the run log for routine counts.
+  The tracker-level ActionView diagnostic is reserved for incomplete dead-letter delivery;
+  per-bookmark analysis and failure entries are independent of it.
 
 - **Reprocessing a raindrop (completed OR dead-lettered)**: three options,
   pick whichever is convenient.
@@ -479,6 +481,6 @@ Suites in `tests/`:
   cap/overflow accounting and the no-throw CLI-failure and missing-runId
   envelopes.
 
-Also see `test-verify-dispatch.ps1`, `test-mark-state-scripts.ps1` and
-`test-article-entry-builder.ps1`, which exercise the shipped step scripts the
-same way.
+`tests/classify-pilot/test-dispatch-boundary.py` and `tests/test-failure-delivery.py` take `--cli-dll <path to Orchestra.Cli.dll>`. They run local fixture workflows without sending real bookmarks or writing to the live inbox. The latter uses a private Zakira database, a fake collection move, and real ActionView CLI validation to verify that one failed delivery is reported without repeating the move or blocking healthy dispatch.
+
+Also see `test-mark-state-scripts.ps1` and `test-article-entry-builder.ps1` for the state lifecycle and rendered article contents.

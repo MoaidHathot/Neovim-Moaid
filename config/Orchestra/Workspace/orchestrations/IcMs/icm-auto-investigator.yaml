@@ -238,6 +238,7 @@ steps:
          - An alert block if any investigations failed
          - A summary table with columns: Incident ID, Title, Severity, Action, Status, Execution ID
          - Include both investigated and skipped incidents in the table
+         - Make the table sortable. Use status cells for confirmed outcomes and short copy cells for full execution IDs; a dispatch receipt alone means launched, not resolved.
          - For failed investigations, include the error message
       8. actions:
          - 'Acknowledge' (style: primary) with CLI command: program 'echo', args ['Acknowledged']

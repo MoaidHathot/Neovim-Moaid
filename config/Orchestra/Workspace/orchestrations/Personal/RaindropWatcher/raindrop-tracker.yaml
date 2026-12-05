@@ -25,9 +25,8 @@ description: |
       AI-Inbox into AI-DeadLetter (separate collection), tagged dead-letter,
       and a critical-severity ActionView entry is published so it cannot be
       silently lost.
-    * rolling watcher-status -- exactly one raindrop-watcher-status entry
-      exists in ActionView at any time; it is replaced each tick with the
-      current counts so you have a single glanceable health indicator.
+    * routine counts stay in the scheduler log. Only incomplete dead-letter
+      delivery warrants a tracker-level ActionView notice.
 
   Concurrency is capped per tick via maxDispatchPerTick. State that survives
   ticks (and even host restarts) lives in Zakira.Exchange under the
@@ -38,7 +37,7 @@ description: |
   Auth, API calls, and OAuth all live in tools/raindrop.cs -- this
   orchestration shells out to that helper and never speaks raindrop.io's
   REST API directly.
-version: 1.2.0
+version: 1.2.1
 tags: ["personal", "raindrop", "auto", "watcher"]
 defaultModel: gpt-6-astra
 
@@ -552,6 +551,23 @@ steps:
       - "-ZakiraCategory"
       - "{{vars.zakiraCategory}}"
     timeoutSeconds: 900
+    retry: { maxRetries: 0 } # A timeout may happen after a move already took effect.
+
+  # Independent of the dispatch and rolling-status branches. A failed side effect must not
+  # turn the tick green or trigger a second move just to republish a notification.
+  - name: check-dead-letter-delivery
+    type: Script
+    shell: pwsh
+    dependsOn: [dead-letter-move]
+    when: "{{dead-letter-move.output.ok}} == false"
+    retry: { maxRetries: 0 }
+    script: |
+      $report = ConvertFrom-Json -InputObject $args[0] -ErrorAction Stop
+      $issues = @($report.error; foreach ($item in $report.deadLettered) {
+        foreach ($message in $item.errors) { "$($item.raindropId): $message" }
+      }) | Where-Object { $_ }
+      throw "Dead-letter delivery incomplete: $($issues -join '; ')"
+    arguments: ["{{dead-letter-move.output}}"]
 
   - name: dispatch
     type: Prompt
@@ -631,6 +647,8 @@ steps:
     type: Script
     shell: pwsh
     dependsOn: [bootstrap-config, list-inbox, select-dispatchable, dispatch, dead-letter-move]
+    # No heartbeat card, even for a non-empty backlog. Keep the existing delivery-failure diagnostic.
+    when: "{{dead-letter-move.output.ok}} == false"
     scriptFile: "./tools/scripts/publish-rolling-status.ps1"
     arguments:
       - "-BootstrapJson"

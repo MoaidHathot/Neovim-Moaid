@@ -696,7 +696,7 @@ steps:
            Discovered, Briefed, Skipped, Failed.
         3. `table` block labelled 'Meetings' with columns: Time, Title,
            Organizer, Attendees, Open Items, Brief File. One row per
-           successful brief.
+           successful brief. Make this table sortable, filterable for six or more rows, and give supplied brief paths a short link label. Keep the full brief and its injection placeholder below.
         4. A `section` titled 'Per-Meeting Briefs' containing one nested
            section per successful brief:
              - `keyValue` 'Meeting' with Time, Organizer, Attendees.

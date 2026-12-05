@@ -85,7 +85,8 @@ $seen = New-Object System.Collections.Generic.HashSet[string]
 foreach ($m in [regex]::Matches($analysis, '!\[(?<alt>[^\]]*)\]\((?<url>[^)\s]+)\)')) {
     $u = $m.Groups['url'].Value
     if ($seen.Add($u)) {
-        $images.Add([pscustomobject]@{ alt = $m.Groups['alt'].Value; url = $u })
+        $alt = $m.Groups['alt'].Value
+        $images.Add([pscustomobject]@{ alt = $alt; caption = $alt; url = $u })
     }
 }
 
@@ -98,7 +99,7 @@ $content.Add([ordered]@{
     type  = 'keyValue'
     label = 'Source'
     pairs = [ordered]@{
-        'URL'           = [ordered]@{ type = 'link'; url = $Url; label = $Url }
+        'URL'           = [ordered]@{ type = 'link'; url = $Url; label = 'Open source article' }
         'Added at'      = $addedDisplay
         'Original tags' = $origTagsDisplay
         'Note'          = $noteDisplay
@@ -106,14 +107,13 @@ $content.Add([ordered]@{
     }
 })
 $content.Add([ordered]@{
-    type = 'section'; title = 'Analysis'
+    type = 'section'; id = 'analysis'; title = 'Analysis'
     content = @([ordered]@{ type = 'markdown'; body = $analysis })
 })
 if ($images.Count -gt 0) {
-    $veBody = ($images | ForEach-Object { "### $($_.alt)`n`n![$($_.alt)]($($_.url))" }) -join "`n`n"
     $content.Add([ordered]@{
-        type = 'section'; title = 'Visual evidence'; badge = "$($images.Count) images"
-        content = @([ordered]@{ type = 'markdown'; body = $veBody })
+        type = 'section'; id = 'visual-evidence'; title = 'Visual evidence'; badge = "$($images.Count) images"; defaultCollapsed = $true
+        content = @([ordered]@{ type = 'gallery'; images = $images.ToArray() })
     })
 }
 $content.Add([ordered]@{ type = 'link'; label = 'Open original'; url = $Url })
@@ -122,7 +122,7 @@ $content.Add([ordered]@{ type = 'link'; label = 'Open original'; url = $Url })
 $urlForPs = $Url -replace "'", "''"
 $actions = @(
     [ordered]@{ label = 'Open original'; style = 'primary'; command = [ordered]@{ type = 'cli'; program = 'pwsh'; args = @('-NoProfile', '-Command', "Start-Process '$urlForPs'") }; onSuccess = 'keep' }
-    [ordered]@{ label = 'Reprocess (move back to AI-Inbox)'; style = 'default'; confirmMessage = 'Move this raindrop back to AI-Inbox and rerun the full analysis on the next tracker tick?'; command = [ordered]@{ type = 'cli'; program = 'pwsh'; args = @('-NoProfile', '-File', $ReprocessScript, '-RaindropId', $RaindropId) }; onSuccess = 'archive' }
+    [ordered]@{ label = 'Reprocess (move back to AI-Inbox)'; style = 'default'; effect = 'Moves the bookmark back to AI-Inbox for a fresh analysis.'; confirmMessage = 'Move this raindrop back to AI-Inbox and rerun the full analysis on the next tracker tick?'; command = [ordered]@{ type = 'cli'; program = 'pwsh'; args = @('-NoProfile', '-File', $ReprocessScript, '-RaindropId', $RaindropId) }; onSuccess = 'archive' }
     [ordered]@{ label = 'Dismiss'; style = 'default'; command = [ordered]@{ type = 'cli'; program = 'pwsh'; args = @('-NoProfile', '-Command', 'exit 0') }; onSuccess = 'archive' }
 )
 

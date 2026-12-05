@@ -53,6 +53,7 @@ config/opencode/service.json
 config/nushell
 config/k9s
 config/Orchestra/.orchestra.pids.json
+config/Orchestra/.orchestra.pids.json.lock
 # Orchestra runtime state (watcher cursors/dedup), written by the host next to orchestra.json
 config/Orchestra/.orchestra/
 config/Orchestra/workspace/.runtime/

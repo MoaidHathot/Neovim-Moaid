@@ -378,6 +378,7 @@ steps:
       5. severity: 'high' if any processing failed, 'medium' if PRs were processed, 'low' if all skipped
       6. tags: ['pr-response', 'comment-tracker', 'ZTS']
       7. content blocks: include an alert block if any dispatch failed, a summary table (PR ID | Title | Action | Outcome), a Dispatcher Results section, a Skipped PRs section if any were skipped, and a Failed Dispatches section if any failed.
+         Use link cells for known PR URLs and status cells for actual dispatch outcomes. Make the table sortable; leave Failed Dispatches open and collapse Skipped PRs by default.
       8. actions: include 'View PRs' (primary) and 'Dismiss' (default)
 
       Save the JSON using orchestra_save_file. Output ONLY the raw JSON.

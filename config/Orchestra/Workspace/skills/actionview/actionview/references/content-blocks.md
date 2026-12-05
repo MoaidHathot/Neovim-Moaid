@@ -97,7 +97,7 @@ Tabular data with optional `sortable: true` and `filterable: true`. Cells may be
 
 ## `keyValue`
 
-Header metadata. Values use the rich-cell shape — a Commit SHA can be a `copy` cell, a file path a `link`, status a `status` pill.
+Visible entry content for short, named facts. The dashboard fits pairs into columns according to the available width. Values use the rich-cell shape — a commit SHA can be a `copy` cell, a file path a `link`, status a `status` pill. For optional details, wrap the block in a `section` with `defaultCollapsed: true`; setting that flag on `keyValue` itself has no effect.
 
 ```json
 {
@@ -370,8 +370,29 @@ Unknown `type` values are delegated to the dashboard's plugin system. Stick to t
 
 ## Composition tips
 
-- Use `keyValue` first for metadata at a glance - with `copy` cells for IDs, `link` cells for paths, `status` cells for state.
-- Follow with a `markdown` summary.
+For a digest, show the decision first, group the few counts that explain it, then tuck away technical details. This is a complete minimal example:
+
+```json
+{
+  "type": "inbox-triage", "source": "mail-digest", "title": "Inbox triage — 1 item needs action",
+  "content": [
+    { "type": "alert", "level": "warning", "body": "Review the expiring access request before Friday." },
+    { "type": "section", "title": "Run overview", "content": [
+      { "type": "stat", "label": "Active items", "value": "4" },
+      { "type": "stat", "label": "Needs action", "value": "1" },
+      { "type": "stat", "label": "New since last run", "value": "3" }
+    ] },
+    { "type": "section", "title": "Run metadata", "defaultCollapsed": true, "content": [
+      { "type": "keyValue", "pairs": {
+        "Run ID": { "type": "copy", "value": "mail-digest-1847", "display": "1847" },
+        "Branch": "main", "Mentions": "0", "Handled": "0"
+      } }
+    ] }
+  ]
+}
+```
+
+- Adjacent `stat` blocks share the available row and wrap on small screens. Use `keyValue` for facts about **one** item; use a table for **many** similar items (meetings, findings, reviewers). Only expand per-item details that add something beyond the table.
 - Use real `diff` blocks for code changes, not `code` with `language: "diff"`.
 - Use `code` `annotations[]` for per-line review comments instead of placing `alert` blocks adjacent to a code block.
 - Group related findings into `section` blocks (each with their own `actions[]`). For long entries with multiple aspects, `tabs` reduces wall-of-text.

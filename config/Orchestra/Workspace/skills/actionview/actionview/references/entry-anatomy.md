@@ -23,6 +23,10 @@ Full schema reference for ActionView entries (schema v1). Source of truth: `sche
 | `pinned` | bool | no | `false` | Pin to top of list. |
 | `priority` | int | no | `0` | Higher = appears earlier; ties broken by severity then createdAt. |
 
+Custom top-level `metadata` is not persisted. Put reviewer-facing facts in a `keyValue` content block; see [collapsible metadata and digest layout](content-blocks.md#composition-tips). `revision` and `revisedAt` on stored entries are assigned by ActionView.
+
+`workflow` on stored entries contains server-owned drafts, decisions and handoff receipts. Author `question` or `reviewList` in **content** to request interaction; never populate `workflow` yourself. See [interactive workflows](interactive-workflows.md).
+
 ## Sort order in the dashboard
 
 Default: pinned → priority (desc) → severity (desc) → createdAt (desc). The user can also re-sort the list by created / priority / severity / title in either direction, and slice it with **saved views** (filter presets by tag and/or type).
