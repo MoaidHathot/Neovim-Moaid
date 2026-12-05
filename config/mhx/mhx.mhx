@@ -1,5 +1,6 @@
 {
   "version": 1,
   "kind": "dotnet-tool",
-  "arguments": ["--no-http-cache"]
+  "nugetConfig": "${env:APPDATA}/NuGet/NuGet.Config",
+  "arguments": ["--no-http-cache", "--add-source", "https://www.nuget.org/api/v2/"]
 }

@@ -16,20 +16,23 @@ downloads and verifies the standalone Native AOT release in its own directory. U
 directory first on user PATH; restart existing terminals and MCP hosts to pick it up.
 Unix users should include the printed directory in their application PATH.
 
-## Default tool-execution flags
+## Tool sources and default flags
 
 `$XDG_CONFIG_HOME/mhx/mhx.mhx` applies to ordinary `mhx` launches, including MCP.
-The `arguments` array is prepended to the package and arguments you type:
+This Windows profile uses the enabled feeds in `%APPDATA%/NuGet/NuGet.Config`,
+including any registered local feed. `--add-source` keeps public NuGet v2 available
+alongside them. The config file must exist; on Unix, point `nugetConfig` at your
+user NuGet config instead. The `arguments` array comes before the package name:
 
 ```text
 mhx Zakira.Replay -- --version
                  ↓
-dotnet tool exec [MHX source/logging options] --no-http-cache Zakira.Replay -- --version
+dotnet tool exec [MHX config/logging options] --no-http-cache --add-source https://www.nuget.org/api/v2/ Zakira.Replay -- --version
 ```
 
 `--no-http-cache` asks NuGet to look up versions without using its HTTP cache;
-already-downloaded tool packages can still be reused. Remove the flag (or set
-`"arguments": []`) to restore the SDK's normal HTTP caching. Other SDK flags can
+already-downloaded tool packages can still be reused. To restore normal caching,
+remove only `--no-http-cache`, leaving the v2 source in place. Other SDK flags can
 go in the same array, one argument per string. Don't put `--` in this default
 array: the separator on the command line still belongs between the package and
 its own arguments. This setting doesn't select the bootstrap feed or change how
