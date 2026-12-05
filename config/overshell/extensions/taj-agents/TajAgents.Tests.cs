@@ -101,7 +101,9 @@ public static class TajAgentsTests
         var errors = new StringWriter();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await using var first = new FakeShubbak(pipeName);
-        var snapshot = Snapshot(new JsonArray(Tab("live", "Working"), Tab("quiet", "Idle")));
+        var copilot = Tab("quiet", "Idle");
+        copilot["harness"] = "copilot";
+        var snapshot = Snapshot(new JsonArray(Tab("live", "Working"), copilot));
         snapshot["settings"]!["pipeName"] = pipeName;
         var bridge = new TajAgentBridge(input, output, errors);
         var running = bridge.RunAsync(timeout.Token);
@@ -137,12 +139,28 @@ public static class TajAgentsTests
             "reviewed results clear both their label and icon sources");
 
         snapshot["settings"]!["showIdle"] = true;
+        snapshot["settings"]!["iconColour"] = "#ff0000";
         input.Send(snapshot);
         await Until(() => first.Values.GetValueOrDefault("overshell.count") == "AI 2", timeout.Token);
         await first.DisposeAsync();
         await using var second = new FakeShubbak(pipeName);
         await Until(() => second.Pinned && second.Values.GetValueOrDefault("overshell.count") == "AI 2", timeout.Token);
         Check(second.SignalWrites == 38, "Shubbak restart reconnects and restores the current state without polling OverShell");
+        var pilotIcon = JsonNode.Parse(second.Values["overshell.agent.2.icon"])!;
+        Check(pilotIcon["source"]!.GetValue<string>() == "copilot" && second.Values["overshell.agent.2"] == "2○" &&
+            JsonNode.Parse(second.Values["overshell.agent.1.icon"])!["source"]!.GetValue<string>() == "opencode",
+            "Copilot and OpenCode each publish their own icon beside the session number");
+        var pilotPixels = Convert.FromBase64String(pilotIcon["pixels"]!.GetValue<string>()).Chunk(4).ToArray();
+        Check(pilotPixels.Length == pilotIcon["width"]!.GetValue<int>() * pilotIcon["height"]!.GetValue<int>() &&
+            pilotPixels.Any(p => p[3] == 0) && pilotPixels.Any(p => p[3] == 255) && pilotPixels.Any(p => p[3] is > 0 and < 255) &&
+            pilotPixels.All(p => p[0] == 0 && p[1] == 0 && p[2] == p[3]),
+            "the Copilot bitmap keeps its transparent cutouts and antialiased edges in the configured tint");
+
+        snapshot["settings"]!["showHarnessIcons"] = false;
+        input.Send(snapshot);
+        await Until(() => second.Values.GetValueOrDefault("overshell.agent.2.icon") == "", timeout.Token);
+        Check(second.Values["overshell.agent.1.icon"] == "" && second.Values["overshell.agent.1"] == "OC1○" &&
+            second.Values["overshell.agent.2"] == "GH2○", "disabling icons live restores both text labels and clears the bitmaps");
         input.Complete();
         await running.WaitAsync(timeout.Token);
         await Until(() => second.Disconnected, timeout.Token);

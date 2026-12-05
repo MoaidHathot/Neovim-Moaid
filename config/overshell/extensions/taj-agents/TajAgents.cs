@@ -83,41 +83,86 @@ public sealed record TajAgent(string Key, string TabId, string Harness, string S
 public sealed record TajAgentView(TajAgentOptions Options, IReadOnlyDictionary<string, string> Values,
     IReadOnlyDictionary<int, string> Targets, string? AttentionTarget, string? OverflowTarget);
 
-/// <summary>OpenCode's MIT-licensed mark, matching OverShell.App/Theme/Icons.xaml and HarnessIcon's muted opacity.</summary>
+/// <summary>OverShell's harness marks, tinted for Taj's square bitmap widget.</summary>
 public sealed class TajHarnessIcons
 {
+    private const int Size = 20;
     private uint _colour;
     private string? _openCode;
+    private string? _copilot;
 
     public string? For(string harness, string colour)
     {
-        if (!harness.Equals("opencode", StringComparison.OrdinalIgnoreCase)) return null;
         if (colour.Length != 7 || colour[0] != '#' ||
             !uint.TryParse(colour.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var rgb)) rgb = 0xcdd6f4;
-        if (_openCode is not null && _colour == rgb) return _openCode;
+        if (_colour != rgb)
+        {
+            _colour = rgb;
+            _openCode = _copilot = null;
+        }
+        if (harness.Equals("opencode", StringComparison.OrdinalIgnoreCase)) return _openCode ??= Encode("opencode", rgb, OpenCodeAlpha);
+        if (harness.Equals("copilot", StringComparison.OrdinalIgnoreCase)) return _copilot ??= Encode("copilot", rgb, CopilotAlpha);
+        return null;
+    }
 
+    private static readonly byte[] OpenCodeAlpha = MakeOpenCodeAlpha();
+    private static byte[] MakeOpenCodeAlpha()
+    {
         // A 4x5 frame, a transparent slot above a 2x2 block at 40% opacity.
-        // Square transparent margins preserve its aspect in Taj's square icon widget.
-        const int size = 20, unit = 4, left = 2;
-        var pixels = new byte[size * size * 4];
-        for (var y = 0; y < size; y++)
+        const int unit = 4, left = 2;
+        var mask = new byte[Size * Size];
+        for (var y = 0; y < Size; y++)
         for (var x = left; x < left + 4 * unit; x++)
         {
             var column = (x - left) / unit;
             var row = y / unit;
-            var alpha = column is 0 or 3 || row is 0 or 4 ? 255 : row >= 2 ? 102 : 0;
-            var offset = (y * size + x) * 4;
-            // The wire takes premultiplied BGRA, not a PNG or straight-alpha RGBA.
+            mask[y * Size + x] = (byte)(column is 0 or 3 || row is 0 or 4 ? 255 : row >= 2 ? 102 : 0);
+        }
+        return mask;
+    }
+
+    // Primer's copilot-16.svg, the same goggled face as OverShell's tabs (see Octicons-LICENSE.txt).
+    // Coverage of the 16x16 viewBox at 20x20, sampled 8x8 per pixel with nonzero fill.
+    // Keeping just the alpha lets iconColour work without a runtime SVG renderer.
+    private static readonly byte[] CopilotAlpha = Convert.FromHexString(
+        "0000000000000000000000000000000000000000" +
+        "00000000488BB79F7C08087C9FB7874800000000" +
+        "000010B7FFFFFFFFFFE3E3FFFFFFFFFFB7100000" +
+        "00008FFFCF603440B3FFFFAF403460CFFF8F0000" +
+        "0000F7F31000000044FFFF4400000010F3F70000" +
+        "0018FFCF0000000048FFFF4800000000CFFF1800" +
+        "0010FFCF000000009FFFFF9F00000000CFFF1000" +
+        "0000EBF728000038F7FFFFF738000028F7E70000" +
+        "0000EBFFFFE3EBFFFF8B8BFFFFEBE3FFFFEB0000" +
+        "0083FFEFCFF7F7CF58000058CFF7F7CFEFFF8000" +
+        "7CFFFFBF000000000000000000000000BFFFFF78" +
+        "E7FFFFBF0000008B4C00004C8B000000BFFFFFE7" +
+        "FFFFFFBF000020FFBF0000BFFF200000BFFFFFFF" +
+        "FFFFFFBF000020FFBF0000BFFF200000BFFFFFFF" +
+        "BBFFFFBF000008E38B00008BE3080000BFFFFFB3" +
+        "18CBFFF3741000000000000000001074F3FFC318" +
+        "000487FBFFF7AB683C20204068AFF7FFFB8F0400" +
+        "000000208BEFFFFFFFFFFFFFFFFFEF8B1C000000" +
+        "00000000000C4C7093B7B79370480C0000000000" +
+        "0000000000000000000000000000000000000000");
+
+    private static string Encode(string source, uint rgb, ReadOnlySpan<byte> mask)
+    {
+        // The wire takes premultiplied BGRA, not a PNG or straight-alpha RGBA.
+        var pixels = new byte[mask.Length * 4];
+        for (var i = 0; i < mask.Length; i++)
+        {
+            var alpha = mask[i];
+            var offset = i * 4;
             pixels[offset] = (byte)(((rgb & 255) * alpha + 127) / 255);
             pixels[offset + 1] = (byte)((((rgb >> 8) & 255) * alpha + 127) / 255);
             pixels[offset + 2] = (byte)((((rgb >> 16) & 255) * alpha + 127) / 255);
-            pixels[offset + 3] = (byte)alpha;
+            pixels[offset + 3] = alpha;
         }
-        _colour = rgb;
-        return _openCode = new JsonObject
+        return new JsonObject
         {
-            ["handle"] = 0, ["width"] = size, ["height"] = size,
-            ["pixels"] = Convert.ToBase64String(pixels), ["source"] = "opencode",
+            ["handle"] = 0, ["width"] = Size, ["height"] = Size,
+            ["pixels"] = Convert.ToBase64String(pixels), ["source"] = source,
         }.ToJsonString();
     }
 }

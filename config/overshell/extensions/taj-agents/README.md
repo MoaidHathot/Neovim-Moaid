@@ -17,7 +17,7 @@ colours, gestures and connected profile are in `../../../shubbak/shubbak.kdl`.
 | `showUnknown` | Show detected agents whose state is not known yet; default true |
 | `deduplicateSessions` | Count the same harness/session ID once across multiple views |
 | `showCount` | Display `AI N`, the number of sessions passing the visibility filters |
-| `showHarnessIcons` | Use OpenCode's two-tone icon, matching OverShell's tabs; default true |
+| `showHarnessIcons` | Use the Copilot and OpenCode icons from OverShell's tabs; default true |
 | `iconColour` | Icon foreground as `#RRGGBB`; default `#cdd6f4` |
 | `maxAgents` | Number of individual pills, 1–12; the configured default is 8 |
 | `label` | `harness`, `project`, or `session`; the latter two add a shortened name |
@@ -29,7 +29,7 @@ Saving display settings updates the running publisher. Set `enabled` false to st
 it and hide the zone. After editing/pulling the C# source, disable the extension,
 run `Build.ps1`, and enable it again (save each settings change).
 
-The current configuration launches a native build from
+The current configuration launches the published executable from
 `{stateDir}/extensions/taj-agents/TajAgents.exe`; the source and build helper stay in
 dotfiles. On a new machine, build it once:
 
@@ -37,8 +37,10 @@ dotfiles. On a new machine, build it once:
 pwsh -NoProfile -File "$env:XDG_CONFIG_HOME/overshell/extensions/taj-agents/Build.ps1"
 ```
 
-The build requires the .NET 11 SDK and Windows Native AOT C++ build tools, both
-available on this machine. Running the resulting executable requires neither.
+The default build uses the .NET 11 SDK and Windows Native AOT C++ build tools;
+the resulting executable is standalone. Use `Build.ps1 -Managed` on a machine
+with the .NET 11 SDK but no C++ toolchain. It publishes to the same path and
+uses the installed .NET 11 runtime.
 The helper honours `OVERSHELL_STATE_DIR`, `XDG_STATE_HOME`, then
 `%LOCALAPPDATA%/OverShell`, matching OverShell's own path resolution.
 
@@ -60,15 +62,16 @@ The general host can also run the source directly, with automatic build caching:
 }
 ```
 
-That form needs no explicit build step, but retains the SDK launcher. The native
-command is configured here because of the measured difference below.
+That form needs no explicit build step, but retains the SDK launcher. Launching
+the published executable avoids that cost (see the measurements below).
 
 ## Reading the bar
 
 Each session shows a harness mark followed by its number and status:
 
-- OpenCode uses the same two-tone frame and lower block as OverShell's tabs.
-  `GH` is Copilot, `CL` Claude, `CX` Codex. With icons disabled, OpenCode uses `OC`.
+- Copilot uses GitHub's [goggles icon](Octicons-LICENSE.txt) and OpenCode its
+  two-tone frame, matching OverShell's tabs. With icons disabled, their default
+  labels are `GH` and `OC`. Claude uses `CL` and Codex uses `CX`.
 - A number identifies a live agent session, independently of tab order.
 - Blue `●`: working. Amber `?`: question/permission waiting for you.
 - Green `✓`: completed with an unread result. Red `!`: error.
@@ -97,7 +100,7 @@ subagents inside OpenCode or other harnesses.
   refresh loop. OverShell coalesces changes on its existing 500 ms heartbeat.
 - Only changed bar values are sent. Taj's `announce` signal forces replay after
   its startup/reload. Shubbak reconnects receive a full replay too.
-- The OpenCode bitmap is generated once per colour and cached. Taj's existing
+- Each harness bitmap is generated once per colour and cached. Taj's existing
   image source decodes it once per changed value; state changes only update text.
 - The publisher leases `overshell-agents-online` on its pipe. The `with-agents`
   profile is selected only while that context holds, so a publisher/OverShell
@@ -111,7 +114,7 @@ named-pipe server, after startup, over a 15-second idle sample:
 |---|---:|---:|---:|
 | `dotnet run --file` | 89.5 MiB | 211.3 MiB | 109 ms, in the SDK runner |
 | Managed executable | 11.2 MiB | 38.4 MiB | 0 ms measured |
-| Native executable (configured) | 5.7 MiB | 18.4 MiB | 0 ms measured |
+| Native executable | 5.7 MiB | 18.4 MiB | 0 ms measured |
 
 These are whole publisher process-tree measurements, including the hidden console
 host, excluding OverShell/Shubbak themselves. Every variant sent **zero idle IPC

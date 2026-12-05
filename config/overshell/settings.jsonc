@@ -11,6 +11,11 @@
   // The view shown at start: terminal | herd | dashboard | zen.
   "view": "terminal",
 
+  // Use the Nerd Font from our terminal profiles even when Windows Terminal Stable is installed.
+  "profiles": {
+    "settingsPath": "../windows-terminal/settings.json"
+  },
+
   // A view is a layout (a preset name or a file under %APPDATA%\OverShell\layouts\) plus
   // what the middle shows: "terminal" (the live tab) or "dashboard" (one card per tab).
   // Ctrl+Shift+1..4 switch; Ctrl+Shift+` toggles between the last two.
@@ -94,7 +99,7 @@
       "enabled": true,
       "process": {
         // Build.ps1 beside TajAgents.cs publishes this cache. Source stays in dotfiles;
-        // the native executable avoids keeping a .NET SDK runner resident.
+        // the published executable avoids keeping a .NET SDK runner resident.
         "command": "{stateDir}/extensions/taj-agents/TajAgents.exe"
       },
       // Idle means no pending question and no unread result. Those always remain visible.
@@ -103,7 +108,7 @@
       "showUnknown": true,
       "deduplicateSessions": true,
       "showCount": true,
-      // The OpenCode mark matches OverShell's tabs. Other harnesses use their label.
+      // Copilot's goggles and OpenCode's two-tone mark match OverShell's tabs.
       "showHarnessIcons": true,
       "iconColour": "#cdd6f4",
       // The Taj config has twelve slots; fewer can be used, with +N for overflow.
