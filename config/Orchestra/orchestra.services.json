@@ -9,6 +9,8 @@
 			"arguments": [
 				"ActionView.Api",
 				"--no-http-cache",
+				"--source",
+				"https://www.nuget.org/api/v2",
 				"--yes"
 			],
 			"required": false,

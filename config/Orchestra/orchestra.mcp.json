@@ -110,7 +110,7 @@
 		{
 			"name": "azure",
 			"type": "local",
-			"command": "dnx",
+			"command": "mhx",
 			"arguments": [
 				"Azure.Mcp",
 				"--yes",
@@ -123,7 +123,7 @@
 		{
 			"name": "powerreview",
 			"type": "local",
-			"command": "dnx",
+			"command": "mhx",
 			"arguments": [
 				"--yes",
 				"PowerReview",
@@ -135,7 +135,7 @@
       "name": "teams",
 			"type": "local",
       "connectOnFirstUse": true,
-      "command": "dnx",
+      "command": "mhx",
       "arguments": [
         "McpProxy.Samples.Teams.Mcp",
         "--yes",

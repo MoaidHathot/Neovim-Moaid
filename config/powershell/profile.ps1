@@ -1,5 +1,9 @@
 # Set-Alias moaid nvim
 Set-Alias lg lazygit
+
+# A native command receives the literal `--` separator PowerShell consumes for functions.
+Set-Alias dnxx (Join-Path $PSScriptRoot 'dnxx.cmd')
+
 function pp
 {
 	[CmdletBinding()]
