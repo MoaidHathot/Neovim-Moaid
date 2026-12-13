@@ -8,6 +8,10 @@ $shared = Join-Path $PSScriptRoot '../scripts'
 if (!$args.Count) {
     $request=ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd()) -AsHashtable -DateKind String -Depth 100
     $output=Invoke-PrDiscovery $request
+    if ($request.config.mode -eq 'assigned' -and [int]$request.config['reviewBatchSize'] -gt 0) {
+        . (Join-Path $shared 'pr-review-report.ps1')
+        $output=Select-PrReviewBatch $output $request['cursor'] ([Math]::Clamp([int]$request.config.reviewBatchSize,1,8))
+    }
 } elseif ($args[0] -eq 'health') {
     $identity=ConvertFrom-Json -InputObject $args[1] -AsHashtable
     $output=Invoke-PrDiscovery @{config=@{mode='authored';userUniqueName=$identity.uniqueName}} -Health

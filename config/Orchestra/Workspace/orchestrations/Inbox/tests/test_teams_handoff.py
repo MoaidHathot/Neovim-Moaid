@@ -27,6 +27,7 @@ def check(cli, root):
     shutil.copyfile(INBOX/'triage_plan.py', scripts/'triage_plan.py')
     shutil.copyfile(TEAMS/'activity_store.py', scan/'Teams'/'activity_store.py')
     # Keep the child's real name, inputs and leaf step. Only the Teams service is a fixture.
+    child.pop('trigger', None)  # No host-managed source subscription in this offline fixture.
     child['steps'] = [{'name': 'activity', 'type': 'Command', 'command': sys.executable,
                        'arguments': ['-c', 'import sys;print(sys.stdin.read())'], 'stdin': '{{param.page}}', 'maxOutputBytes': 0}]
     child['inputs']['page'] = {'type': 'string', 'required': True}

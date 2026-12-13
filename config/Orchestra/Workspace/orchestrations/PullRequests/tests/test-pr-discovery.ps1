@@ -91,13 +91,14 @@ try {
     function Steps([string]$name) {
         $steps=@{}; foreach ($s in (Get-Content (Join-Path $prDir "$name.yaml") -Raw | ConvertFrom-Yaml).steps) { $steps[$s.name]=$s }; return $steps
     }
-    foreach ($kind in 'review','comment') {
-        $steps=Steps "pr-$kind-dispatcher"; Expect ('surface-discovery' -in $steps["normalize-$kind-request"].dependsOn) $true 'Surface before skip'
-        Expect ($steps["normalize-$kind-dispatch"].script.Contains('eventToken')) $true 'Relay original evidence to child review'
-    }
-    foreach ($st in @(@('pr-code-reviewer','save-review-state'),@('pr-comment-responder','update-tracking-state'))) {
-        $steps=Steps $st[0]; Expect ('submit-action-view-entry' -in $steps[$st[1]].dependsOn) $true 'Report validated before work marked complete'
-    }
+    $steps=Steps 'pr-review-dispatcher';Expect $steps.Contains('surface-discovery') $false 'Reviewer discovery must not publish empty cards'
+    Expect $steps['review-pr'].dependsOn @('select-review') 'Dispatch based on actual evidence'
+    $steps=Steps 'pr-comment-dispatcher';Expect ('surface-discovery' -in $steps['normalize-comment-request'].dependsOn) $true 'Author workflow retains discovery and tracking'
+    $steps=Steps 'pr-code-reviewer';$expertInputs=@($steps['submit-action-view-entry'].dependsOn|Where-Object {$_ -like 'review-*'})
+    Expect $expertInputs.Count 6 'Publish the actual six assessments';Expect ('workiq-context' -in $steps['submit-action-view-entry'].dependsOn) $false 'WorkIQ auth is not a publication gate'
+    $parents=@($steps.Values | ForEach-Object { $_['dependsOn'] } | Where-Object { $_ })
+    Expect @($steps.Keys | Where-Object { $_ -notin $parents }) @('submit-action-view-entry') 'Reviewer success is the report and its durable delivery evidence'
+    $steps=Steps 'pr-comment-responder'; Expect ('submit-action-view-entry' -in $steps['update-tracking-state'].dependsOn) $true 'Author response saved after publication'
     $step=$yaml.steps|Where-Object name -eq 'classify-state'; $file=Join-Path $dir.FullName 'classify.ps1';[IO.File]::WriteAllText($file,$step.script)
     $v=@{displayName='r';vote=0;isRequired=$true;isContainer=$false}; $opt=$v.Clone();$opt.isRequired=$false;$opt.vote=10;$group=$v.Clone();$group.isContainer=$true;$group.vote=10;$reject=$v.Clone();$reject.vote=-10
     $sample=@{createdAt='2026-01-01T00:00:00Z';isDraft=$false;mergeStatus='succeeded'}

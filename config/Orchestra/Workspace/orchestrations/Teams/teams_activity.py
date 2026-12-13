@@ -1,14 +1,13 @@
-"""Read the workspace's existing Teams MCP over one stdio session per scan."""
+"""Collect Teams activity from Microsoft's remote MCP and deliver per-consumer batches."""
 import asyncio
 import html
 import json
 import os
 import re
 import sys
-from contextlib import asynccontextmanager, closing
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from fnmatch import fnmatchcase
-from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from activity_store import acknowledge, connect, pending, record, scope_for, stamp, utc, window
@@ -30,69 +29,12 @@ def unpack(value):
             return value
 
 
-@asynccontextmanager
-async def teams_session():
-    config = Path(__file__).resolve().parents[3] / 'orchestra.mcp.json'
-    server = next(s for s in json.loads(config.read_text(encoding='utf-8-sig'))['mcps'] if s['name'] == 'teams')
-    if not server.get('enabled', True) or server['type'] != 'local':
-        raise ValueError('Expected an enabled local teams MCP in orchestra.mcp.json')
-
-    def expand(s):
-        return re.sub(r'\$\{(\w+)\}', lambda m: os.environ[m[1]], s)
-
-    cmd, args = server['command'], list(map(expand, server['arguments']))
-    if cmd == 'dnx':  # Avoid the Windows cmd wrapper and use the same registered package/auth settings.
-        cmd, args = 'dotnet', ['dnx', *args]
-    proc = await asyncio.create_subprocess_exec(cmd, *args, cwd=config.parent,
-        env={**os.environ, **{k: expand(v) for k, v in server.get('environment', {}).items()}},
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL, limit=32 * 1024 * 1024)
-    seq = 0
-
-    async def send(frame):
-        proc.stdin.write((json.dumps({'jsonrpc': '2.0', **frame}) + '\n').encode())
-        await proc.stdin.drain()
-
-    async def request(method, params):
-        nonlocal seq
-        seq += 1
-        await send(dict(id=seq, method=method, params=params))
-        async with asyncio.timeout(150):
-            while line := await proc.stdout.readline():
-                if not line.lstrip().startswith(b'{'):  # dotnet startup banner
-                    continue
-                msg = json.loads(line)
-                if 'method' in msg:  # notifications or server-initiated ping
-                    if 'id' in msg:
-                        reply = {'result': {}} if msg['method'] == 'ping' else {'error': {'code': -32601, 'message': 'Unsupported method'}}
-                        await send({'id': msg['id'], **reply})
-                    continue
-                if msg.get('id') == seq:
-                    if 'error' in msg:
-                        raise RuntimeError(f"Teams MCP {params.get('name', method)}: JSON-RPC error {msg['error'].get('code')}")
-                    return msg['result']
-        raise RuntimeError('Teams MCP closed the connection')
-
-    try:
-        await request('initialize', dict(protocolVersion='2025-06-18', capabilities={}, clientInfo=dict(name='orchestra-teams-activity', version='1')))
-        await send(dict(method='notifications/initialized'))
-
-        async def call(name, **kwargs):
-            result = await request('tools/call', dict(name=name, arguments=kwargs))
-            if result.get('isError'):
-                text = ' '.join(x.get('text', '') for x in result.get('content', []))
-                reason = re.search(r'too large|exceed\w*|throttl\w*|unauthori[sz]ed|forbidden|timed? out|\b[45]\d\d\b', text, re.I)
-                raise RuntimeError(f"Teams MCP {name} failed" + (f' ({reason[0]})' if reason else ''))
-            return unpack(result.get('structuredContent') or result['content'][0]['text'])
-
-        yield call
-    finally:
-        proc.stdin.close()
-        try:
-            await asyncio.wait_for(proc.wait(), 5)
-        except TimeoutError:
-            proc.kill()
-            await proc.wait()
+async def remote_scan(me, filters, start, end):
+    # Command steps don't receive managed MCP leases. The named library watcher owns
+    # the read calls, including paging. No credentials enter this process or its run output.
+    from teams_scan_requests import request_scan
+    return await request_scan(dict(me={k: me.get(k) for k in ('id', 'mail', 'uniqueName')},
+                                   filters=filters, start=stamp(start), end=stamp(end)))
 
 
 def patterns(text):
@@ -253,8 +195,9 @@ async def main():
         stats = {}
         try:
             # Return a recoverable incomplete scan before Orchestra's hard step timeout.
-            async with asyncio.timeout(2100), teams_session() as call:
-                rows = await collect(call, me, *filters, start, end, stats)
+            async with asyncio.timeout(2100):
+                result = await remote_scan(me, filters, start, end)
+                rows, stats = result['rows'], result['stats']
             complete = True
             if (filters[0] or filters[1]) and not stats['channelsInScope']:
                 warnings.append('No joined channels matched the team/channel filters.')

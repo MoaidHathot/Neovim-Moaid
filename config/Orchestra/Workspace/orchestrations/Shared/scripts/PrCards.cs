@@ -25,12 +25,17 @@ catch (Exception e) { Console.Error.WriteLine($"PR card delivery: {e.Message}");
 static JsonNode Run(JsonObject req)
 {
     string kind = Text(req, "kind");
+    // Old registered dispatchers can resume after an upgrade. Only the author workflow
+    // owns an informational discovery card; reviewer discovery must wait for findings.
+    if (kind == "discovery" && !ArrayOf(req["pr"]?["reasons"]).Any(n => n?.ToString() == "authored"))
+        return Flag(req, "preview") ? new JsonArray() : Node(new { delivered = 0, reason = "awaiting expert review" });
     var events = kind switch
     {
         "flush" => [],
         "health" => Rows(req["prs"]).Select(p => Cards.Event(kind, p, null)).ToArray(),
         _ => new[] { Cards.Event(kind, req["pr"]!.AsObject(), req["report"] as JsonObject) }
     };
+    if (Flag(req, "preview") && kind == "pending") return new JsonArray(); // migration never creates a card
     if (Flag(req, "preview"))
         return Node(events.Select(e => Cards.Compose(e, null, "ado-pr-" + Text(e, "key"))));
     var root = Environment.GetEnvironmentVariable("ORCHESTRA_PR_CARD_STATE") ??
@@ -186,7 +191,13 @@ static class Cards
         var observed = Text(pr, "observedAt", Text(pr, "classifiedAt", DateTimeOffset.UtcNow.ToString("O")));
         _ = Timestamp(observed);
         var token = Text(pr, "eventToken");
-        if (kind == "discovery")
+        if (kind == "pending")
+        {
+            // Only reclassify an existing legacy tracking-only entry. Pending work is never a review.
+            token = "pending:" + Text(pr, "lastMergeSourceCommitId");
+            report = Node(new { title, subtitle = "Full review pending · " + repo }).AsObject();
+        }
+        else if (kind == "discovery")
         {
             if (token.Length == 0)
                 throw new FormatException("Missing discovery evidence token");
@@ -223,7 +234,7 @@ static class Cards
                 severity = "medium",
                 content,
                 actions = new JsonArray(),
-                tags = reasons.Contains("authored") ? new[] { "pr-tracking" } : new[] { "pr-tracking", "code-review" }
+                tags = new[] { "pr-tracking" }
             }).AsObject();
         }
         else if (kind == "health")
@@ -258,6 +269,7 @@ static class Cards
             kind,
             token,
             observed,
+            restoreOnlyIfActive = Flag(pr,"restoreOnlyIfActive"),
             commit = pr["lastMergeSourceCommitId"] ?? pr["sourceCommit"],
             subject = title,
             part = Fields(report, "content", "actions", "title", "subtitle", "severity", "tags")
@@ -304,8 +316,13 @@ static class Cards
             list = [.. Rows(sec["content"]), .. list.Where(b => Text(b, "id").StartsWith(Prefix))];
             actions = ArrayOf(sec["actions"]);
         }
-        else
-            list.Add(sec);
+        else if (old.Count == 0 && ReportType(kind) != null)
+        {
+            // First publish a native review/response template with its required top-level blocks.
+            list = Rows(sec["content"]).ToList();
+            actions = ArrayOf(sec["actions"]);
+        }
+        else list.Add(sec);
         list.Add(Node(new
         {
             type = "link",
@@ -315,7 +332,7 @@ static class Cards
         }).AsObject());
         if (legacy == null)
         {
-            var order = Labels.Keys.Append("link").Select(k => Prefix + k).ToList();
+            var order = new[] { "review", "response", "health", "discovery", "link" }.Select(k => Prefix + k).ToList();
             list = list.OrderBy(b => order.IndexOf(Text(b, "id"))).ToList();
         }
         var ranks = list.Select(b => Text(b, "badge")).Append(Text(part, "severity", "medium")).ToList();
@@ -325,11 +342,12 @@ static class Cards
         var repo = Text(ev, "repo");
         var tag = "ado-pr-" + Text(ev, "key");
         var tags = ArrayOf(old["tags"]).Concat(ArrayOf(part["tags"])).Select(t => t!.ToString()).Concat(["PR", repo, tag]).Distinct(StringComparer.Ordinal)
+            .Where(t => kind != "review" || t != "review-pending")
             .Where(t => !t.Equals("zts", StringComparison.OrdinalIgnoreCase) || repo.Equals("zts", StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal);
         return Node(new
         {
             id,
-            type = Text(old, "type", "pr-tracking"),
+            type = Text(old, "type", Cards.ReportType(kind) ?? "pr-tracking"),
             source = Text(old, "source", "orchestra-pr"),
             title = $"PR #{ev["number"]} · {ev["subject"]}",
             subtitle = Text(part, "subtitle", Text(old, "subtitle", repo)),
@@ -419,6 +437,16 @@ sealed class View : IDisposable
         return found.DistinctBy(e => Text(e, "id")).OrderByDescending(e => ArrayOf(e["tags"]).Any(t => t?.ToString() == tag)).ThenByDescending(e => Text(e, "receivedAt"), StringComparer.Ordinal).ToList();
     }
     public JsonObject? Archive(string id) => Request("/api/history/" + Uri.EscapeDataString(id), missing: true)?.AsObject();
+    public void ReclassifyPlaceholder(string id, JsonNode ev)
+    {
+        var entry = Active(id);
+        if (entry == null || Text(entry, "type") != "pr-tracking" || Text(entry,"source") != "orchestra-pr") return;
+        var blocks = Rows(entry["content"]).ToList();
+        if (!blocks.Any(b => Text(b,"id") == "orchestra-pr-discovery") || blocks.Any(b => Text(b,"id") is not ("orchestra-pr-discovery" or "orchestra-pr-link"))) return;
+        var tags = ArrayOf(entry["tags"]).Select(t => t!.ToString()).Where(t => t != "code-review").Append("review-pending").Distinct();
+        // Under the same per-PR lock as delivery; update just two fields, keep ID, pin, edits and history. No POST.
+        Request("/api/entries/" + Uri.EscapeDataString(id), HttpMethod.Put, Node(new { tags, subtitle = Text(ev["part"],"subtitle") }), true);
+    }
     public void Retire(string id) => Request($"/api/entries/{Uri.EscapeDataString(id)}/dismiss", HttpMethod.Post, missing: true);
     public void Validate(JsonObject ev)
     {
@@ -508,6 +536,13 @@ sealed class Outbox : IDisposable
     }
     void Apply(long seq, JsonObject ev)
     {
+        // Pre-upgrade SQLite outbox rows predate the producer guard above. Drop only
+        // those legacy reviewer-discovery messages; do not touch the card or its receipt.
+        if (Text(ev, "kind") == "discovery" && ArrayOf(ev["part"]?["tags"]).Any(t => t?.ToString() == "code-review"))
+        {
+            Exec("DELETE FROM delivery WHERE seq=@p0", seq);
+            return;
+        }
         var k = Text(ev, "key");
         var stored = Scalar("SELECT data FROM head WHERE k=@p0", k) as string;
         var h = stored == null ? Node(new
@@ -521,6 +556,14 @@ sealed class Outbox : IDisposable
         var kind = Text(ev, "kind");
         var at = Timestamp(Text(ev, "observed"));
         var all = h["last"]!.AsObject();
+        if (kind == "pending")
+        {
+            view.ReclassifyPlaceholder(Text(h, "id"), ev);
+            // A pending marker isn't a delivery receipt. If the card doesn't exist, leave
+            // first-contact/adoption logic intact for the actual review.
+            Exec("DELETE FROM delivery WHERE seq=@p0", seq);
+            return;
+        }
         var last = all[kind];
         var floor = (double)h["floor"]!;
         var sig = Hash(Node(new object?[] { ev["token"], ev["part"], ev["subject"] }));
@@ -553,6 +596,7 @@ sealed class Outbox : IDisposable
             Save(k, h); // A lost create acknowledgement must retry using the same id.
         }
         var entry = view.Active(Text(h, "id"));
+        if(entry == null && Flag(ev,"restoreOnlyIfActive")) { Save(k,h,seq); return; }
         view.Validate(ev);
         if (entry == null && view.Archive(Text(h, "id")) is { } archived)
         {

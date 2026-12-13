@@ -1,7 +1,7 @@
 name: pr-code-reviewer
 description: |
-  Reviews or follows up on a single Pull Request using six expert reviewers (.NET Expert, Principal Software Engineer, Security Expert, DurableTasksFramework Expert, liabadi persona, ohads persona). Uses PowerReview open to create or refresh the session, then reviewers use PowerReview MCP on demand for metadata, diffs, files, threads, replies, and draft comments. Handles new PRs, new PR iterations, and replies to comments created by reviewer agents. Correlates with WorkIQ for related organizational context. Tracks PR review state via Zakira.Exchange. Produces an ActionView summary of all draft feedback.
-version: 1.1.0
+  Reviews or follows up on a single Pull Request using six expert reviewers (.NET Expert, Principal Software Engineer, Security Expert, DurableTasksFramework Expert, liabadi persona, ohads persona). Uses PowerReview open to create or refresh the session, then reviewers use PowerReview MCP on demand for metadata, diffs, files, threads, replies, and draft comments. Handles new PRs, new PR iterations, and replies to comments created by reviewer agents. Publishes the six expert assessments independently of interactive WorkIQ authentication. The dispatcher uses a per-revision claim and the final publisher saves the delivery evidence. Produces an ActionView summary of all draft feedback.
+version: 1.2.2
 tags: ["ZTS", "MSFT", "PR", "Code-Review", "auto"]
 defaultModel: gpt-6-astra
 
@@ -18,17 +18,12 @@ variables:
   # $env:ONEDRIVE/Orchestra/Orchestrations/PullRequests/repos.json, and is read
   # via Shared/scripts/pr-repos.ps1. Everything downstream derives the repo
   # from the PR URL, which is the single source of truth per invocation.
-  sharedScriptsDir: "{{orchestration.sourceDirectory}}/../Shared/scripts"
-  reviewerName: Moaid Hathot
-  zakiraCategory: pr-code-review-state
-  reviewerAgentNames: ".NET Expert, Principal Engineer, Security Expert, DTFx Expert, liabadi, ohads"
   personasDir: "./Personas"
   liabadiDir: "{{vars.personasDir}}/liabadi"
   liabadiSkillsDir: "{{vars.liabadiDir}}/Skills"
   ohadsDir: "{{vars.personasDir}}/ohads"
   ohadsSkillsDir: "{{vars.ohadsDir}}/Skills"
   skillsDirPowerReview: "../../skills/powerreview"
-  skillsDirActionView: "./skills-actionview"
   promptsDir: "./prompts"
 
 defaultRetryPolicy:
@@ -40,20 +35,17 @@ defaultRetryPolicy:
 defaultStepTimeoutSeconds: 18000
 timeoutSeconds: 85000
 
-mcps:
-  - name: zakira
-    type: local
-    command: dnx
-    arguments:
-      - Zakira.Exchange
-      - "--yes"
-      - "--"
-      - "--db"
-      - "{{env.XDG_CONFIG_HOME}}/orchestra/zakira.db"
-      - mcp
-      - "--category"
-      - "{{vars.zakiraCategory}}"
+hooks:
+  - name: release-failed-review
+    on: orchestration.failure
+    action:
+      type: script
+      shell: pwsh
+      scriptFile: ../Shared/scripts/release-pr-review-lease.ps1
+      arguments: ["{{param.prData}}"]
+    failurePolicy: warn
 
+mcps:
   - name: context7
     type: local
     command: npx
@@ -195,233 +187,13 @@ steps:
       - "{{param.prData}}"
     timeoutSeconds: 120
 
-  - name: mark-in-review
-    type: Prompt
-    dependsOn: [prepare-pr-data]
-    systemPrompt: |
-      You are a state persistence assistant. You use Zakira.Exchange to mark a PR as 'in-review' so that other orchestration runs know this PR is currently being reviewed and should not be picked up again.
-
-      Extract the PR ID from the PR data and use it as the key. Store the state with status 'in-review' and the current timestamp as startedAt.
-
-      Use create_memory for new entries or edit_memory if an entry already exists (e.g., retrying a previously failed review).
-    userPrompt: |
-      Mark the following PR as 'in-review' in Zakira.Exchange:
-
-      {{prepare-pr-data.output}}
-
-      Use Zakira.Exchange to save with:
-      - key: the PR ID
-      - data: JSON with { "status": "in-review", "iterationId": <current iteration from PR data>, "sourceCommit": <lastMergeSourceCommitId if available>, "prUrl": <PR URL if available>, "reviewReason": <review reason if available>, "startedAt": <current timestamp>, "orchestrationRunId": "{{orchestration.runId}}" }
-      - reason: 'PR review started by pr-code-reviewer orchestration'
-      - tags: ['in-review', the PR author]
-
-      Try create_memory first; if the key already exists, use edit_memory.
-
-      Output confirmation of what was saved.
-    mcps: [zakira]
-
   - name: open-review-session
     type: Script
-    dependsOn: [mark-in-review, prepare-pr-data]
+    dependsOn: [prepare-pr-data]
     shell: pwsh
-    script: |
-        $ErrorActionPreference = 'Stop'
-
-        # Repository -> local clone map, consulted below to pass --repo-path
-        # to `powerreview open`. Defines functions only; deliberately does
-        # not call Set-StrictMode, which would apply to this scope.
-        . '{{vars.sharedScriptsDir}}/pr-repos.ps1'
-
-        # Strict-safe optional property accessors. Reading $obj.Foo on a parsed
-        # JSON object that does not have a `Foo` property throws under
-        # Set-StrictMode -Version Latest; the helpers below return $null
-        # instead so the script works under both default and strict prologues.
-        function Get-OptionalProperty {
-          param($Object, [Parameter(Mandatory)][string]$Name)
-          if ($null -eq $Object) { return $null }
-          $prop = $Object.PSObject.Properties[$Name]
-          if ($null -eq $prop) { return $null }
-          return $prop.Value
-        }
-
-        function Get-NestedOptionalProperty {
-          param($Object, [Parameter(Mandatory)][string]$Path)
-          $current = $Object
-          foreach ($segment in $Path.Split('.')) {
-            $current = Get-OptionalProperty -Object $current -Name $segment
-            if ($null -eq $current) { return $null }
-          }
-          return $current
-        }
-
-        $pr = ConvertFrom-Json -InputObject $args[0] -NoEnumerate -ErrorAction Stop
-
-        function Normalize-PrUrl {
-          param([string]$Url)
-
-          if ([string]::IsNullOrWhiteSpace($Url)) { return $Url }
-
-          # PowerReview and Windows shell callers only need the stable PR URL; strip view-specific query fragments.
-          return (($Url.Trim() -split '[?#]', 2)[0]).TrimEnd('/')
-        }
-
-        function Resolve-PowerReviewOpenPrUrl {
-          param(
-            [Parameter(Mandatory)]$Result,
-            [Parameter(Mandatory)][string]$FallbackPrUrl
-          )
-
-          $candidates = @(
-            (Get-OptionalProperty $Result 'prUrl'),
-            (Get-OptionalProperty $Result 'url'),
-            (Get-NestedOptionalProperty $Result 'pullRequest.url'),
-            (Get-NestedOptionalProperty $Result 'pull_request.url'),
-            (Get-NestedOptionalProperty $Result 'session.prUrl'),
-            (Get-NestedOptionalProperty $Result 'session.url'),
-            (Get-NestedOptionalProperty $Result 'session.pullRequest.url'),
-            (Get-NestedOptionalProperty $Result 'session.pull_request.url'),
-            $FallbackPrUrl
-          )
-
-          foreach ($candidate in $candidates) {
-            $value = [string]$candidate
-            if (-not [string]::IsNullOrWhiteSpace($value)) { return $value }
-          }
-
-          return ''
-        }
-
-        $prId = Get-OptionalProperty $pr 'id'
-        $prUrl = Get-OptionalProperty $pr 'prUrl'
-        if ([string]::IsNullOrWhiteSpace([string]$prUrl)) { $prUrl = Get-OptionalProperty $pr 'url' }
-        if ([string]::IsNullOrWhiteSpace([string]$prUrl)) {
-          # A bare PR id is NOT enough now that the pipeline spans several
-          # repositories: it does not identify which repo the PR belongs to,
-          # and composing a URL against a default repo would review the wrong
-          # codebase.
-          throw "A PR URL (prUrl or url on prData) is required; a bare PR id ($prId) cannot be resolved to a repository."
-        }
-        $prUrl = Normalize-PrUrl -Url $prUrl
-
-        function Invoke-PowerReviewOpen {
-          param([Parameter(Mandatory)][string]$PrUrl)
-
-          # Hand PowerReview the local clone that actually backs this PR's
-          # repository. Without --repo-path it falls back to git.repo_base_path
-          # and runs `git worktree add <path> <pr-source-branch>` against
-          # whatever repo that points at. When the fallback repo happens to
-          # contain a branch of the same name -- `main`, `dev`, or any
-          # `dependabot/*` name, all of which recur verbatim across repos --
-          # the worktree is built from the WRONG repository's source, and the
-          # review agents read the wrong files while the diff and threads come
-          # from the right PR. Resolve-PrRepoPath throws for an unmapped
-          # repository rather than guessing.
-          $repoPath = Resolve-PrRepoPath -PrUrl $PrUrl
-
-          $stdoutPath = [System.IO.Path]::GetTempFileName()
-          $stderrPath = [System.IO.Path]::GetTempFileName()
-          $previousNativeCommandPreference = $PSNativeCommandUseErrorActionPreference
-          $PSNativeCommandUseErrorActionPreference = $false
-
-          try {
-            & dnx --yes PowerReview -- open --pr-url $PrUrl --repo-path $repoPath 1> $stdoutPath 2> $stderrPath
-            $exitCode = $LASTEXITCODE
-            $stdout = Get-Content -LiteralPath $stdoutPath -Raw -ErrorAction SilentlyContinue
-            $stderr = Get-Content -LiteralPath $stderrPath -Raw -ErrorAction SilentlyContinue
-          } finally {
-            $PSNativeCommandUseErrorActionPreference = $previousNativeCommandPreference
-            Remove-Item -LiteralPath $stdoutPath, $stderrPath -Force -ErrorAction SilentlyContinue
-          }
-
-          if ($exitCode -ne 0) {
-            throw "PowerReview open failed with exit code $exitCode for '$PrUrl'. Stdout: $stdout Stderr: $stderr"
-          }
-
-          $jsonText = if ($null -eq $stdout) { '' } else { $stdout.Trim() }
-          if ([string]::IsNullOrWhiteSpace($jsonText)) {
-            throw "PowerReview open produced empty stdout for '$PrUrl'. Stderr: $stderr"
-          }
-
-          try {
-            $result = ConvertFrom-Json -InputObject $jsonText -NoEnumerate -ErrorAction Stop
-          } catch {
-            throw "PowerReview open stdout was not valid JSON for '$PrUrl'. Stdout: $jsonText Stderr: $stderr"
-          }
-
-          $openPrUrl = Resolve-PowerReviewOpenPrUrl -Result $result -FallbackPrUrl $PrUrl
-          if ([string]::IsNullOrWhiteSpace($openPrUrl)) {
-            throw "PowerReview open JSON did not contain a usable PR URL for '$PrUrl'. Stdout: $jsonText"
-          }
-
-          $result | Add-Member -NotePropertyName prUrl -NotePropertyValue $openPrUrl -Force
-          return $result
-        }
-
-        $openResult = Invoke-PowerReviewOpen -PrUrl $prUrl
-        $prCreatedBy = Get-OptionalProperty $pr 'createdBy'
-        [pscustomobject]@{
-          prId = $prId
-          prTitle = Get-OptionalProperty $pr 'title'
-          prUrl = $prUrl
-          powerReviewOpenPrUrl = $openResult.prUrl
-          author = if ($prCreatedBy) { $prCreatedBy } else { Get-OptionalProperty $pr 'author' }
-          iterationId = Get-OptionalProperty $pr 'iterationId'
-          sourceRefName = Get-OptionalProperty $pr 'sourceRefName'
-          targetRefName = Get-OptionalProperty $pr 'targetRefName'
-          reviewReason = Get-OptionalProperty $pr 'reviewReason'
-          reviewEvents = Get-OptionalProperty $pr 'reviewEvents'
-          existingZakiraState = Get-OptionalProperty $pr 'existingZakiraState'
-          existingPowerReviewSession = Get-OptionalProperty $pr 'existingPowerReviewSession'
-          reviewerAgents = '{{vars.reviewerAgentNames}}'
-          status = 'opened-or-refreshed'
-        } | ConvertTo-Json -Compress -Depth 20
-    arguments:
-      - "{{prepare-pr-data.output}}"
-    timeoutSeconds: 1200
-
-  - name: workiq-context
-    type: Prompt
-    dependsOn: [open-review-session]
-    systemPrompt: |
-      You are a contextual intelligence analyst. You use WorkIQ to search for additional context about this PR and its related work items across Microsoft 365 data (emails, Teams messages, meetings, documents). Use PowerReview MCP tools as needed to read PR metadata, work item metadata, threads, and current session state. Do not use Azure DevOps MCP here; PowerReview is the PR source of truth.
-
-      WorkIQ accepts natural language queries about organizational communications. Simply ask questions like:
-      - 'Find emails about [topic]'
-      - 'What meetings discussed [feature name]?'
-      - 'Find Teams messages mentioning [keyword]'
-      - 'Who has been discussing [topic] recently?'
-      - 'Find documents related to [feature]'
-
-      No explicit authentication step is needed -- WorkIQ handles authentication automatically.
-
-      Combine WorkIQ findings with PowerReview PR/session metadata to understand why the PR exists and whether the implementation appears aligned with the available requirements. Keep the output compact.
-    userPrompt: |
-      Search for organizational context about this PR and its requirements.
-
-      Review session:
-      {{open-review-session.output}}
-
-      Steps:
-      1. Use PowerReview MCP tools as needed to understand the PR title, description, linked work items, current threads, and review trigger
-      2. Ask WorkIQ to find emails related to this PR's title, feature name, and linked work item titles
-      3. Ask WorkIQ about recent meetings (last 14 days) that discussed this feature or related topics
-      4. Ask WorkIQ to find Teams messages mentioning this PR, work items, or the feature being implemented
-      5. Ask WorkIQ for any documents or design specs related to this feature
-      6. Cross-reference WorkIQ findings against the PowerReview PR/work item context
-
-      Produce a JSON report:
-      {
-        "relatedDiscussions": [ { "source": "chat|email|meeting|document", "summary": "...", "participants": [...], "date": "..." } ],
-        "requirementsAlignment": "aligned|partial|misaligned|unknown",
-        "alignmentNotes": "Explanation of how the implementation matches or deviates from discussed requirements",
-        "additionalContext": "Any relevant context from communications that reviewers should know about"
-      }
-    mcps: [workiq, powerreview]
-    retry:
-      maxRetries: 2
-      backoffSeconds: 10
-      backoffMultiplier: 2.0
-      retryOnTimeout: true
+    scriptFile: ../Shared/scripts/open-pr-review.ps1
+    arguments: ["{{prepare-pr-data.output}}"]
+    timeoutSeconds: 600
 
   - name: review-dotnet-expert
     type: Prompt
@@ -433,7 +205,7 @@ steps:
       ## Review Session
       {{open-review-session.output}}
 
-      Session URL guard: Treat this Review Session block as the only allowed source for the PR URL. Before using any PowerReview tool, verify that the session data is valid JSON and contains a non-empty `powerReviewOpenPrUrl` or `prUrl`. If it does not, do not search prior portal output, discovery output, ActionView entries, logs, or any other stale text for a PR URL; stop this reviewer and output a JSON summary with `commentsLeft: 0`, `status: "needs-work"`, and a summary explaining that review could not proceed because the current session did not include a PR URL.
+      Use reviewSnapshot for local file reads and git diff targetCommit...lastMergeSourceCommitId for this exact revision, even if PowerReview reports an older working directory. Never use a diff or read from another commit. Session URL guard: Treat this Review Session block as the only allowed source for the PR URL. Before using any PowerReview tool, verify that the session data is valid JSON and contains a non-empty `powerReviewOpenPrUrl` or `prUrl`. If it does not, do not search prior portal output, discovery output, ActionView entries, logs, or any other stale text for a PR URL; stop this reviewer and output a JSON summary with `commentsLeft: 0`, `status: "needs-work"`, and a summary explaining that review could not proceed because the current session did not include a PR URL.
 
       Use the loaded PowerReview skills and PowerReview MCP tools as needed to review the PR. Load PR metadata, changed files, diffs, existing threads/replies, work items, and repository files from PowerReview on demand; do not assume all context is preloaded.
 
@@ -523,7 +295,7 @@ steps:
       ## Review Session
       {{open-review-session.output}}
 
-      Session URL guard: Treat this Review Session block as the only allowed source for the PR URL. Before using any PowerReview tool, verify that the session data is valid JSON and contains a non-empty `powerReviewOpenPrUrl` or `prUrl`. If it does not, do not search prior portal output, discovery output, ActionView entries, logs, or any other stale text for a PR URL; stop this reviewer and output a JSON summary with `commentsLeft: 0`, `status: "needs-work"`, and a summary explaining that review could not proceed because the current session did not include a PR URL.
+      Use reviewSnapshot for local file reads and git diff targetCommit...lastMergeSourceCommitId for this exact revision, even if PowerReview reports an older working directory. Never use a diff or read from another commit. Session URL guard: Treat this Review Session block as the only allowed source for the PR URL. Before using any PowerReview tool, verify that the session data is valid JSON and contains a non-empty `powerReviewOpenPrUrl` or `prUrl`. If it does not, do not search prior portal output, discovery output, ActionView entries, logs, or any other stale text for a PR URL; stop this reviewer and output a JSON summary with `commentsLeft: 0`, `status: "needs-work"`, and a summary explaining that review could not proceed because the current session did not include a PR URL.
 
       Use the loaded PowerReview skills and PowerReview MCP tools as needed to review the PR. Load PR metadata, changed files, diffs, existing threads/replies, work items, and repository files from PowerReview on demand; do not assume all context is preloaded.
 
@@ -612,7 +384,7 @@ steps:
       ## Review Session
       {{open-review-session.output}}
 
-      Session URL guard: Treat this Review Session block as the only allowed source for the PR URL. Before using any PowerReview tool, verify that the session data is valid JSON and contains a non-empty `powerReviewOpenPrUrl` or `prUrl`. If it does not, do not search prior portal output, discovery output, ActionView entries, logs, or any other stale text for a PR URL; stop this reviewer and output a JSON summary with `commentsLeft: 0`, `status: "needs-work"`, and a summary explaining that review could not proceed because the current session did not include a PR URL.
+      Use reviewSnapshot for local file reads and git diff targetCommit...lastMergeSourceCommitId for this exact revision, even if PowerReview reports an older working directory. Never use a diff or read from another commit. Session URL guard: Treat this Review Session block as the only allowed source for the PR URL. Before using any PowerReview tool, verify that the session data is valid JSON and contains a non-empty `powerReviewOpenPrUrl` or `prUrl`. If it does not, do not search prior portal output, discovery output, ActionView entries, logs, or any other stale text for a PR URL; stop this reviewer and output a JSON summary with `commentsLeft: 0`, `status: "needs-work"`, and a summary explaining that review could not proceed because the current session did not include a PR URL.
 
       Use the loaded PowerReview skills and PowerReview MCP tools as needed to review the PR. Load PR metadata, changed files, diffs, existing threads/replies, work items, and repository files from PowerReview on demand; do not assume all context is preloaded.
 
@@ -703,7 +475,7 @@ steps:
       ## Review Session
       {{open-review-session.output}}
 
-      Session URL guard: Treat this Review Session block as the only allowed source for the PR URL. Before using any PowerReview tool, verify that the session data is valid JSON and contains a non-empty `powerReviewOpenPrUrl` or `prUrl`. If it does not, do not search prior portal output, discovery output, ActionView entries, logs, or any other stale text for a PR URL; stop this reviewer and output a JSON summary with `commentsLeft: 0`, `status: "needs-work"`, and a summary explaining that review could not proceed because the current session did not include a PR URL.
+      Use reviewSnapshot for local file reads and git diff targetCommit...lastMergeSourceCommitId for this exact revision, even if PowerReview reports an older working directory. Never use a diff or read from another commit. Session URL guard: Treat this Review Session block as the only allowed source for the PR URL. Before using any PowerReview tool, verify that the session data is valid JSON and contains a non-empty `powerReviewOpenPrUrl` or `prUrl`. If it does not, do not search prior portal output, discovery output, ActionView entries, logs, or any other stale text for a PR URL; stop this reviewer and output a JSON summary with `commentsLeft: 0`, `status: "needs-work"`, and a summary explaining that review could not proceed because the current session did not include a PR URL.
 
       Use the loaded PowerReview skills and PowerReview MCP tools as needed to review the PR. Load PR metadata, changed files, diffs, existing threads/replies, work items, and repository files from PowerReview on demand; do not assume all context is preloaded.
 
@@ -822,212 +594,17 @@ steps:
       - "{{vars.ohadsSkillsDir}}"
       - "{{vars.skillsDirPowerReview}}"
 
-  - name: consolidate-reviews
-    type: Prompt
-    dependsOn: [review-dotnet-expert, review-principal-engineer, review-security-expert, review-durable-tasks-expert, review-liabadi, review-ohads, workiq-context, open-review-session]
-    systemPrompt: |
-      You are a review consolidation assistant. You combine the findings from multiple expert reviewers into a unified review summary. You also incorporate contextual intelligence from WorkIQ to flag any requirements misalignment.
-
-      Your job is to:
-      1. Aggregate all review findings
-      2. Identify cross-cutting concerns (issues flagged by multiple reviewers)
-      3. Determine the overall recommendation
-      4. Highlight the most critical issues that must be addressed
-      5. Note any requirements alignment concerns from the WorkIQ analysis
-
-      The overall status should be the most restrictive status from all reviewers:
-      - If ANY reviewer says 'needs-work', the overall is 'needs-work'
-      - If no reviewer says 'needs-work' but any says 'approved-with-suggestions', overall is 'approved-with-suggestions'
-      - Only if ALL reviewers say 'approved' is the overall 'approved'
-    userPrompt: |
-      Consolidate the following expert reviews into a unified summary.
-
-      ## .NET Expert Review
-      {{review-dotnet-expert.output}}
-
-      ## Principal Engineer Review
-      {{review-principal-engineer.output}}
-
-      ## Security Expert Review
-      {{review-security-expert.output}}
-
-      ## Durable Tasks Expert Review
-      {{review-durable-tasks-expert.output}}
-
-      ## liabadi Persona Review
-      {{review-liabadi.output}}
-
-      ## ohads Persona Review
-      {{review-ohads.output}}
-
-      ## WorkIQ Context & Requirements Alignment
-      {{workiq-context.output}}
-
-      ## Review Session
-      {{open-review-session.output}}
-
-      Produce a consolidated JSON report:
-      {
-        "prId": <id>,
-        "prTitle": "...",
-        "prUrl": "...",
-        "reviewReason": "first-time|new-iteration|agent-thread-reply|stale-in-review|failed-retry|unknown",
-        "overallStatus": "approved|approved-with-suggestions|needs-work",
-        "totalComments": <sum of all comments>,
-        "totalFollowUpsHandled": <sum of followUpsHandled values>,
-        "totalCriticalIssues": <sum of critical issues>,
-        "executiveSummary": "2-3 sentence overview",
-        "reviewerSummaries": [
-          { "reviewer": "...", "status": "...", "comments": <n>, "followUpsHandled": <n>, "criticals": <n>, "summary": "..." }
-        ],
-        "requirementsAlignment": {
-          "status": "aligned|partial|misaligned|unknown",
-          "notes": "..."
-        },
-        "crossCuttingConcerns": [ "...issues flagged by multiple reviewers..." ],
-        "topPriorityIssues": [ "...most critical items to address..." ]
-      }
-
-      Use orchestra_save_file to save this consolidated report.
-
-  - name: save-review-state
-    type: Prompt
-    dependsOn: [consolidate-reviews, open-review-session, submit-action-view-entry]
-    systemPrompt: |
-      You are a state persistence assistant. You use Zakira.Exchange to update the PR review state from 'in-review' to 'reviewed' now that the review has completed successfully.
-
-      This state is used by the pr-review-dispatcher to decide if the PR needs re-review. The key fields are:
-      - status: must be 'reviewed' to indicate successful completion
-      - iterationId: the PR iteration that was reviewed, used to detect new commits
-      - sourceCommit: the source commit that was reviewed when PowerReview exposes it
-      - reviewedAt: timestamp of this review
-      - reviewStatus: the overall review verdict (approved/approved-with-suggestions/needs-work)
-      - agentThreadLastCheckedAt: timestamp used as a baseline for future reviewer-agent thread reply detection
-      - reviewerAgents: stable names used by reviewers when creating PowerReview drafts/replies
-
-      Since we previously created/updated the entry when marking 'in-review', use edit_memory to update the existing entry.
-    userPrompt: |
-      Update the review state for the PR that was just reviewed.
-
-      Review Session:
-      {{open-review-session.output}}
-
-      Consolidated Review:
-      {{consolidate-reviews.output}}
-
-      Use Zakira.Exchange edit_memory with:
-      - key: the PR ID
-      - data: JSON with { "status": "reviewed", "iterationId": <current iteration from PowerReview/session data>, "sourceCommit": <source commit if available>, "reviewedAt": <current timestamp>, "agentThreadLastCheckedAt": <current timestamp>, "reviewStatus": <overall status from consolidated review>, "commentsCount": <total comments from consolidated review>, "followUpsHandled": <total follow-ups handled from consolidated review>, "summary": <executive summary from consolidated review>, "reviewerAgents": [".NET Expert", "Principal Engineer", "Security Expert", "DTFx Expert", "liabadi", "ohads"], "orchestrationRunId": "{{orchestration.runId}}" }
-      - reason: 'PR review completed successfully by pr-code-reviewer orchestration'
-      - tags: ['reviewed', the overall review status, the PR author]
-
-      Output confirmation of what was saved.
-    mcps: [zakira]
-    timeoutSeconds: 420
-
-  - name: fetch-action-view-schema
-    type: Command
-    command: dnx
-    arguments:
-      - ActionView.Cli
-      - "--yes"
-      - "--"
-      - schema
-
-  - name: create-action-view-entry
-    type: Prompt
-    dependsOn: [consolidate-reviews, fetch-action-view-schema, open-review-session]
-    systemPrompt: |
-      You are an ActionView entry generator for PR reviews. You create structured JSON entries conforming to the ActionView schema and the pr-review-summary template.
-
-      You have access to the PowerReview MCP server. Use it to fetch the individual draft comments and draft replies (with their UUIDs), parent thread context, and file diffs needed for per-draft sections and action buttons.
-
-      Follow the instructions in the 'creating-review-actionview-entry' skill for the exact data collection steps, content block structure, action command templates, and verification checklist.
-
-      IMPORTANT: Save the generated JSON entry using the orchestra_save_file tool.
-    userPrompt: |
-      Create an ActionView entry summarizing the PR review.
-
-      ActionView entry schema:
-      {{fetch-action-view-schema.output}}
-
-      Consolidated review:
-      {{consolidate-reviews.output}}
-
-      Review session:
-      {{open-review-session.output}}
-
-      Follow the 'creating-review-actionview-entry' skill to build the entry. Key steps:
-
-      1. Use the prUrl from the review session and PowerReview MCP tools to get all individual draft comments and draft replies with their UUIDs, file paths or thread IDs, line ranges, bodies, and author_name fields.
-      2. For each file that has draft comments or thread-linked draft replies, use PowerReview MCP tools to get the relevant unified diff when helpful.
-      3. Build the entry with type 'pr-review-summary', source '{{orchestration.name}}'.
-      4. Include:
-         - Alert block if there are critical/blocking issues
-         - Pull Request keyValue (repo, branch, author, files changed)
-         - Review Summary table: Reviewer | Status | Comments | Critical Issues
-         - Review Comments section with one nested section PER DRAFT COMMENT OR DRAFT REPLY containing:
-            a) Details keyValue (Reviewer = draft.author_name, File, Lines, Severity, Draft ID)
-            b) Comment markdown (the draft body) with `id` = the draft UUID and `editable: true` so the user can revise it in the dashboard
-            c) Code block with the relevant diff hunk when available (language: diff)
-            d) Actions: Save Edit, Approve, and Delete with correct draft UUID and prUrl. Save Edit runs `powerreview comment edit --draft-id <uuid> --body \{{content.<uuid>}}` (reference the Comment block by its id) to push the user's edit back to PowerReview.
-         - Optional expert sections from the consolidated review
-         - Full Review Report markdown with executive summary
-         - View PR link
-      5. Entry-level actions:
-         - 'Open PR' (primary)
-         - 'Approve All' (success, powerreview comment approve-all)
-         - 'Submit Review' (success, powerreview submit, onSuccess: archive)
-         - 'Approve PR' (success, powerreview vote --value approve)
-         - 'Wait for Author' (default, powerreview vote --value wait-for-author)
-         - 'Delete All' (danger, powerreview comment delete-all --author ai, onSuccess: archive)
-      6. Severity: high if needs-work/critical, medium if approved-with-suggestions, low if approved
-
-      Keep this a published report with the existing PowerReview commands. Make Review Summary sortable;
-      use copy cells for full commit/draft IDs (short display only) and a real `diff` block for a unified hunk.
-      Keep blockers and new comments visible; collapse carried-over background and the full report.
-      Describe existing actions with `effect`: Approve stages a draft, Submit Review posts all pending drafts,
-      and Approve PR casts a vote. Keep draft UUIDs, editable text references and command arguments unchanged.
-
-      Save the JSON using orchestra_save_file. Output ONLY the raw JSON.
-    mcps: [powerreview]
-    skillDirectories:
-      - "{{vars.skillsDirActionView}}"
-      - "{{vars.skillsDirPowerReview}}"
-
   - name: submit-action-view-entry
     type: Script
-    dependsOn: [create-action-view-entry, prepare-pr-data]
+    dependsOn: [open-review-session, review-dotnet-expert, review-principal-engineer, review-security-expert, review-durable-tasks-expert, review-liabadi, review-ohads]
     shell: pwsh
-    scriptFile: ../Shared/scripts/publish-pr-card.ps1
+    scriptFile: ../Shared/scripts/deliver-expert-review.ps1
     arguments:
-      - review
-      - "{{prepare-pr-data.output}}"
-      - "{{create-action-view-entry.files[0]}}"
-
-  - name: generate-summary
-    type: Prompt
-    dependsOn: [consolidate-reviews, save-review-state, submit-action-view-entry]
-    systemPrompt: |
-      You are a reporting assistant. Produce a clear, concise markdown summary of the PR review orchestration run.
-    userPrompt: |
-      Create a final markdown summary of this PR review orchestration run.
-
-      Consolidated review:
-      {{consolidate-reviews.output}}
-
-      State save result:
-      {{save-review-state.output}}
-
-      ActionView submission:
-      {{submit-action-view-entry.output}}
-
-      Produce a polished markdown report:
-      1. Header: '## PR Code Review Summary' with orchestration run info
-      2. PR title, author, and link
-      3. Overall recommendation status (approved / approved-with-suggestions / needs-work)
-      4. Table of reviewer findings: Reviewer | Status | Comments | Critical Issues
-      5. Top priority items to address (if any)
-      6. Requirements alignment status
-      7. Confirmation that review state was saved and ActionView entry submitted
-      8. List of any errors or notes
+      - "{{open-review-session.output}}"
+      - "{{review-dotnet-expert.output}}"
+      - "{{review-principal-engineer.output}}"
+      - "{{review-security-expert.output}}"
+      - "{{review-durable-tasks-expert.output}}"
+      - "{{review-liabadi.output}}"
+      - "{{review-ohads.output}}"
+    timeoutSeconds: 300

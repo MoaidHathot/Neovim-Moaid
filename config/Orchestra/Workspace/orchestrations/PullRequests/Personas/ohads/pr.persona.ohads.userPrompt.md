@@ -3,6 +3,8 @@ Review this Pull Request using the `pr-review-as-ohads` skill.
 ## Review Session
 {{open-review-session.output}}
 
+Use `reviewSnapshot` for local reads and compare `targetCommit...lastMergeSourceCommitId` there. Do not read a stale checkout from an older PowerReview session.
+
 Session URL guard: Treat this Review Session block as the only allowed source for the PR URL. Before using any PowerReview tool, verify that the session data is valid JSON and contains a non-empty `powerReviewOpenPrUrl` or `prUrl`. If it does not, do not search prior portal output, discovery output, ActionView entries, logs, or any other stale text for a PR URL; stop this reviewer and output a JSON summary with `commentsLeft: 0`, `status: "needs-work"`, and a summary explaining that review could not proceed because the current session did not include a PR URL.
 
 Use the loaded PowerReview skills and PowerReview MCP tools as needed to review the PR. Load PR metadata, changed files, diffs, existing threads/replies, work items, and repository files from PowerReview on demand; do not assume all context is preloaded.

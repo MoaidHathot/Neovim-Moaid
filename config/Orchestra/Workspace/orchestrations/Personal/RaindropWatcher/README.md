@@ -171,13 +171,17 @@ $XDG_CONFIG_HOME/actionview/templates/
 
 ## Visual evidence pipeline
 
-The three video processors and the targeted-frame helper use `dotnet dnx Zakira.Replay@0.17.3`. This pins the FFmpeg frame-timing fix even when `dnx` has cached an older version. The package must be available to the host from its configured NuGet sources.
+The three video processors pin `Zakira.Replay@0.17.4` for baseline analysis, targeted frames and session chapters. The package must be available to the host from its configured NuGet sources.
+
+`tools/scripts/analyze-video.ps1` requests captions first and local Whisper when no track has text (`--stt --llm-provider local-whisper`). Replay checks the cached transcript and repairs it when needed. Raindrop requires a nonblank file at the returned `transcriptPath` before it sends anything to synthesis. A transcript left over in the same directory is not evidence for the current run.
+
+For extractor failures, update **Replay’s portable yt-dlp** with `dotnet dnx Zakira.Replay@0.17.4 --yes -- deps install yt-dlp --force`. Updating a separate PATH installation has no effect on this workflow. A source that still asks for sign-in may require authorized access.
 
 Two-stage frame capture for **video** processors (recipe / session / generic):
 
 1. **Baseline** -- `Zakira.Replay analyze` with strategy/preset tuned per
    intent (scene + ocr + vision for recipe; lecture preset + ocr + vision
-   for session; transcript-only with `--frames 0` for generic).
+   for session; one baseline interval frame per minute for generic).
 2. **Targeted** -- a `pick-targeted-frames` Prompt step scans the
    transcript and emits a JSON list of `{timestamp, reason}` picks.
    A `targeted-frame-capture` Script step then calls

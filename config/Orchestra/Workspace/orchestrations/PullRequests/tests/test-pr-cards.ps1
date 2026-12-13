@@ -20,7 +20,7 @@ function Api([string]$Path,[string]$Method='GET',$Body=$null) {
     $params=@{Uri=$url+$Path;Method=$Method;TimeoutSec=8;NoProxy=$true};if ($null -ne $Body){$params.ContentType='application/json; charset=utf-8';$params.Body=ConvertTo-Json -InputObject $Body -Depth 100 -Compress}
     $r=Invoke-WebRequest @params; if ($r.Content) {return ConvertFrom-Json -InputObject $r.Content -AsHashtable -Depth 100 -DateKind String -NoEnumerate}
 }
-function New-Pr([int]$Number=17,[string]$Token='first') { @{id=$Number;url="https://dev.azure.com/org/project/_git/repo/pullrequest/$Number";repository='repo';title='íí — مرحبا 🙂';repoPath='dedicated';reasons=@('optional reviewer','direct @mention');eventToken=$Token;observedAt=[datetimeoffset]::UtcNow.ToString('O');lastMergeSourceCommitId='sha1'} }
+function New-Pr([int]$Number=17,[string]$Token='first') { @{id=$Number;url="https://dev.azure.com/org/project/_git/repo/pullrequest/$Number";repository='repo';title='íí — مرحبا 🙂';repoPath='dedicated';reasons=@('authored','direct @mention');eventToken=$Token;observedAt=[datetimeoffset]::UtcNow.ToString('O');lastMergeSourceCommitId='sha1'} }
 function Report([string]$Text) { @{type='pr-review-summary';source='tests';title='Review';severity='high';content=@(@{type='markdown';id='draft-uuid';body=$Text;editable=$true});actions=@()} }
 try {
     $out=Join-Path $dir.FullName 'compiled'; $log=& dotnet build $cs --configuration Release --output $out --verbosity quiet --nologo | Out-String
@@ -39,6 +39,18 @@ try {
     foreach($a in $ActionViewDll,"--config=$cfg","--urls=$url"){ $si.ArgumentList.Add($a) }; $server=[Diagnostics.Process]::Start($si);$stdout=$server.StandardOutput.ReadToEndAsync();$stderr=$server.StandardError.ReadToEndAsync()
     $ready=$false;for ($i=0;$i -lt 80;$i++) { try {$entries=Api '/api/entries'; $ready=$true;break} catch {if($server.HasExited){throw 'Temporary API exited'};Start-Sleep -Milliseconds 100} }
     Check ($ready -and !$entries.Count) 'Isolated ActionView startup failed or queue not empty'
+    # Reclassifying the old empty cards must never create or resurrect one, and the real
+    # result must promote that exact ID back to the code-review view.
+    $migration=New-Pr 88; $legacy=(Call-App @{kind='discovery';pr=$migration;preview=$true})[0]; $migration.reasons=@('optional reviewer','all PRs in repository')
+    $null=Call-App @{kind='pending';pr=$migration}; Check ((Api '/api/entries').Count -eq 0) 'Migration created an empty card'
+    $null=Call-App @{kind='discovery';pr=$migration}; Check ((Api '/api/entries').Count -eq 0) 'Legacy dispatcher created a reviewer-side discovery card'
+    $legacy.tags+=@('code-review'); $legacy.content[0].content[0].pairs['Included because']=$migration.reasons -join ', '; $null=Api '/api/entries' POST $legacy; $placeholder=$legacy.id
+    $null=Call-App @{kind='pending';pr=$migration}; $before=(Api '/api/entries')[0]
+    Check ('review-pending' -in $before.tags -and 'code-review' -notin $before.tags) 'Old placeholder still labeled as a review'
+    $firstReport=Report 'six-expert fixture';$firstReport.tags=@('code-review'); $null=Call-App @{kind='review';pr=$migration;report=$firstReport}; $after=(Api '/api/entries')[0]
+    Check ($after.id -eq $placeholder -and 'review-pending' -notin $after.tags -and 'code-review' -in $after.tags -and $after.content[0].id -eq 'orchestra-pr-review') 'Real review did not promote existing card'
+    $null=Call-App @{kind='pending';pr=$migration}; Check ('code-review' -in (Api '/api/entries')[0].tags) 'Late migration downgraded a real review'
+    $null=Api "/api/entries/$placeholder/dismiss" POST
     # Legacy adoption: two old cards for the same PR. Keep edits/controls and archive the extra only after delivery.
     $entry=Report 'original';$entry.id='legacy-a';$entry.content+=@{type='link';label='View PR';url=$p.url};$null=Api '/api/entries' POST $entry
     $null=Api '/api/entries/legacy-a/blocks/0' PATCH @{value='human edit'}
@@ -64,7 +76,8 @@ try {
         if($LASTEXITCODE){ throw 'Concurrent publisher failed' }
     } -ThrottleLimit 6 -ErrorVariable workerErrors; Check (!$workerErrors.Count) 'A worker failed'
     $r=Call-App @{kind='flush'};Check (!$r.remaining) 'Concurrent updates left pending';$entries=Api '/api/entries';$conCards=@($entries|Where-Object {$_.title -like 'PR #99 *'});Check ($conCards.Count -eq 1) 'Concurrent writers created duplicate cards'
-    foreach($section in 'discovery','review','health'){Check ("orchestra-pr-$section" -in $conCards[0].content.id) "Missing component $section after concurrent refresh"}
+    foreach($section in 'discovery','health'){Check ("orchestra-pr-$section" -in $conCards[0].content.id) "Missing component $section after concurrent refresh"}
+    Check (($conCards[0]|ConvertTo-Json -Depth 100 -Compress).Contains('draft-uuid')) 'Review body must survive, whether created as native review or merged into an older card'
     # Orchestration adapter must surface an unmapped candidate then stop before PowerReview.
     $env:ORCHESTRA_CONTROL_FILE=Join-Path $dir.FullName 'control.json';$unmapped=New-Pr 98;$unmapped.repoPath=$null
     $null=& (Join-Path $shared 'publish-pr-card.ps1') discovery (ConvertTo-Json $unmapped -Depth 10 -Compress) '' auto

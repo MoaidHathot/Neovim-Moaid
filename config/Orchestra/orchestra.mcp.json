@@ -112,6 +112,8 @@
 			"type": "local",
 			"command": "mhx",
 			"arguments": [
+				"--mhx-profile",
+				"mapped-feeds",
 				"Azure.Mcp",
 				"--yes",
 				"--",
@@ -125,6 +127,8 @@
 			"type": "local",
 			"command": "mhx",
 			"arguments": [
+				"--mhx-profile",
+				"mapped-feeds",
 				"--yes",
 				"PowerReview",
 				"--",
@@ -132,24 +136,19 @@
 			]
 		},
 		{
-      "name": "teams",
-			"type": "local",
-      "connectOnFirstUse": true,
-      "command": "mhx",
-      "arguments": [
-        "McpProxy.Samples.Teams.Mcp",
-        "--yes",
-        "--",
-        "--auth-mode=user-auth",
-        "--tenant-id=${CORP_TENANT_ID}",
-        "--public-client-id=${VSCODE_CLIENT_ID}",
-        "--token-cache-name=mcp-proxy"
-      ],
-      "environment": {
-        "AZURE_SCOPES": "${VSCODE_AUDIENCE}/.default"
-      },
-      "enabled": true
-    },
+			"name": "teams",
+			"type": "Remote",
+			"endpoint": "https://agent365.svc.cloud.microsoft/agents/tenants/${CORP_TENANT_ID}/servers/mcp_TeamsServer",
+			"auth": {
+				"type": "entra",
+				"clientId": "${VSCODE_CLIENT_ID}",
+				"tenantId": "${CORP_TENANT_ID}",
+				"redirectUri": "http://localhost/",
+				"scopes": ["${VSCODE_AUDIENCE}/.default"],
+				"approvalInbox": true
+			},
+			"allowedTools": ["GetUserPresence", "ListChats", "SearchTeamMessagesQueryParameters", "ListTeams", "ListChannels", "ListChannelMessages", "ListChannelMessageReplies"]
+		},
 		{
 			"name": "playwright",
 			"type": "local",

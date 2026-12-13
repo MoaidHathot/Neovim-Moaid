@@ -1,8 +1,14 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/MoaidHathot/orchestra/main/schemas/orchestration.schema.json
 name: teams-activity
-version: 1.0.0
+version: 1.1.0
 description: New incoming Teams messages and thread replies, newest first. Manual or callable by another orchestration. Read-only against Teams.
 tags: [teams, inbox, utility]
+# This subscription makes the host-managed source available to manual and child runs.
+# It returns its batch to the requesting scan; it never emits items to trigger another run.
+trigger:
+  type: watcher
+  watcher: teams-activity-source
+  enabled: true
 inputs:
   sinceUtc:
     type: string

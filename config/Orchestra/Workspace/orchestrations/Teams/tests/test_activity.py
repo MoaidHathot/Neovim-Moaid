@@ -4,7 +4,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from contextlib import asynccontextmanager, closing, redirect_stdout
+from contextlib import closing, redirect_stdout
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -69,10 +69,8 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([0, 3], [a['from'] for t, a in calls if t.startswith('Search')])
 
     async def test_source_failure_leaves_checkpoint_and_parent_delivery_recoverable(self):
-        @asynccontextmanager
-        async def offline():
+        async def offline(*_):
             raise ConnectionError('fixture offline')
-            yield
 
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'queue.sqlite'
@@ -82,7 +80,7 @@ class FetchTests(unittest.IsolatedAsyncioTestCase):
             out = io.StringIO()
             with patch.dict('os.environ', {'TEAMS_CONSUMER': 'inbox', 'TEAMS_DEFER':'true'}, clear=True), \
                  patch.object(teams_activity, 'connect', lambda preview: connect(path, preview)), \
-                 patch.object(teams_activity, 'teams_session', offline), \
+                 patch.object(teams_activity, 'remote_scan', offline), \
                  patch.object(teams_activity, 'datetime') as clock, \
                  patch('sys.stdin', io.StringIO('{"uniqueName":"me@example.test"}')), redirect_stdout(out):
                 clock.now.return_value = NOW + timedelta(hours=1)

@@ -1,12 +1,12 @@
 # yaml-language-server: $schema=https://raw.githubusercontent.com/MoaidHathot/orchestra/main/schemas/orchestration.schema.json
 name: debug-m365-teams
 description: |
-  Debug/diagnostic orchestration for the Microsoft 365 Teams MCP (exposed
-  through the shared m365 proxy at /mcp/teams). Accepts a free-form prompt
+  Debug/diagnostic orchestration for the hosted Microsoft 365 Teams MCP.
+  Accepts a free-form prompt
   parameter and forwards it to a single Prompt step that is restricted to
   the Teams MCP so authors can exercise Teams tools (channels, chats,
   meetings, etc.) and verify connectivity end to end.
-version: 1.0.0
+version: 1.1.0
 tags: ["debug", "diagnostics", "m365", "teams"]
 defaultModel: gpt-6-astra
 defaultStepTimeoutSeconds: 380

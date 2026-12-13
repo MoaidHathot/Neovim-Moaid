@@ -21,6 +21,11 @@ function Get-PrFingerprint($Value) {
     [Convert]::ToHexStringLower([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes((Write-CanonicalValue $Value))))
 }
 
+function Get-PrReviewCacheDir([string]$RepositoryKey) {
+    $root=$env:ORCHESTRA_PR_CHECKOUT_ROOT ?? (Join-Path $env:LOCALAPPDATA 'Orchestra/review-checkouts')
+    Join-Path $root (Get-PrFingerprint $RepositoryKey).Substring(0,24)
+}
+
 function New-PrAdoClient($Cfg) {
     $si=@('account','get-access-token','--resource','499b84ac-1321-427f-aa17-267ca6975798','-o','json')
     # On Windows the normal az install is a .cmd shim. Only fixed arguments go through cmd.exe.
@@ -167,9 +172,9 @@ function Invoke-PrDiscovery {
         $prs=@{}; $notes=[Collections.Generic.List[string]]::new(); $pending=[Collections.Generic.HashSet[int]]::new(); $hintIds=[Collections.Generic.HashSet[int]]::new()
         $present=@{}; $docs=@{}; $remember=[Collections.Generic.List[int]]::new(); $mail=$old['mail']; $sweep=$old['sweep'] ?? @{before=$observed;skip=0}
         $mailNeeded=$mode -eq 'assigned' -and $cfg['mentionMail']; if ($mailNeeded -and -not $MailReader) {
-            $mailJob=Start-ThreadJob -ArgumentList $PSScriptRoot,$cfg.mentionMail,$mail,$org,$project,$now -ScriptBlock {
-                param($dir,$setting,$cursor,$org,$project,$now); $ErrorActionPreference='Stop'
-                . (Join-Path $dir 'pr-repos.ps1'); . (Join-Path $dir 'pr-mail.ps1'); Read-PrMentionMail $setting $cursor $org $project $now
+            $mailJob=Start-ThreadJob -ArgumentList $PSScriptRoot,$cfg.mentionMail,$mail,$org,$project,$now,$Request['managedMcp'] -ScriptBlock {
+                param($dir,$setting,$cursor,$org,$project,$now,$connection); $ErrorActionPreference='Stop'
+                . (Join-Path $dir 'pr-repos.ps1'); . (Join-Path $dir 'pr-mail.ps1'); Read-PrMentionMail $setting $cursor $org $project $now $connection
             }
         }
         $filter=if ($mode -eq 'authored') { @{creatorId=$me.id} } else { @{reviewerId=$me.id} }

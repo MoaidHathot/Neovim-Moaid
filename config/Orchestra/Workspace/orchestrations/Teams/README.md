@@ -1,6 +1,8 @@
 # Teams activity
 
-`teams-activity` is a manual, reusable Orchestra workflow. It returns new incoming 1:1, group and meeting chat messages, including ones you already read. Channels are opt-in. It uses Python 3.11+ (standard library), the signed-in identity helper and the existing local `teams` entry in `orchestra.mcp.json`.
+`teams-activity` is a manual, reusable Orchestra workflow. It returns new incoming 1:1, group and meeting chat messages, including ones you already read. Channels are opt-in. It uses Python 3.11+ (standard library) and the `teams` connection to Microsoft's hosted `mcp_TeamsServer` in `orchestra.mcp.json`.
+
+Run the workflow through the **Orchestra host (0.19.8+)**. The `teams-activity-source` library watcher services scan requests from manual runs and `inbox-triage`. Idle ticks make no remote calls. Only the fetcher receives a short-lived managed connection; no credentials are stored in the scan handoff. If Microsoft needs you to sign in, use Orchestra's existing **Authentication inbox**. No separate sign-in workflow or ActionView card is required.
 
 Run these from the Orchestra workspace. If the `orchestra` executable is not on PATH, use `dotnet dnx Orchestra --yes --` in its place.
 
@@ -17,6 +19,8 @@ orchestra run teams-activity --param 'sinceUtc=2026-12-03T08:00:00Z' --param 'te
 - **State:** the ignored `Workspace/.runtime/teams-activity.sqlite` stores separate checkpoints for each account, consumer and filter set. Changing scope starts a new window. A completed scan and its deliveries are saved in one transaction. Acknowledged messages retain deduplication IDs but no preview; old acknowledged IDs are pruned. Unacknowledged items survive restarts.
 
 ## Reuse in inbox triage
+
+The host polls for requests every 30 seconds. Each request carries the account, filters and time window; only the waiting caller commits a complete result to its own checkpoint. Incomplete scans still return previously queued items. Temporary request/result rows in `.runtime/teams-scan-requests.sqlite` are removed after the caller reads them or its lease expires.
 
 `inbox-triage` invokes this workflow with `consumer=inbox-triage`, forwards `teamsTeamAllowlist`, `teamsChannelAllowlist` and `teamsExcludeChats`, and classifies up to `teamsBatchSize` (default 50) per tick. Excess messages remain queued; high native importance and older backlog get first delivery. After the ledger write succeeds the parent acknowledges exactly that batch. A manual catch-up, filtered replay or failed classification cannot consume the parent's messages.
 

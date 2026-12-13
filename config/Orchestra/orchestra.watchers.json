@@ -1,0 +1,111 @@
+{
+	"$schema": "https://raw.githubusercontent.com/MoaidHathot/orchestra/main/schemas/orchestra.watchers.schema.json",
+	"watchers": {
+		// Service scan requests from the existing teams-activity workflow using an inbox-managed
+		// remote connection. Idle ticks make no tool calls; the fetcher never dispatches a workflow.
+		"teams-activity-source": {
+			"type": "poll-command",
+			"schedule": { "intervalSeconds": 30 },
+			"fetch": {
+				"managedMcp": "teams",
+				"command": "python",
+				"workingDirectory": "./workspace/orchestrations/Teams",
+				"arguments": ["-B", "teams_source.py"],
+				"env": { "PYTHONIOENCODING": "utf-8" },
+				"timeoutSeconds": 2160
+			},
+			"failurePolicy": "warn"
+		},
+		// Recent ZTS-Official CI/CD runs requested by me (or triggered by my PRs).
+		// Subscriber: Pipelines/zts-official-pipeline-dispatcher.yaml (replaces the
+		// zts-official-pipeline-auto-discoverer scheduler + its Zakira claims seen-set).
+		"zts-official-pipeline-runs": {
+			"type": "poll-script",
+			"schedule": { "intervalSeconds": 900 },
+			"fetch": {
+				"shell": "pwsh",
+				"scriptFile": "./workspace/orchestrations/Shared/watchers/fetch-zts-official-runs.ps1",
+				"timeoutSeconds": 120,
+				"config": {
+					"organization": "msazure",
+					"project": "One",
+					"definitions": [
+						{ "id": "384921", "name": "ZTS-Official", "kind": "ci" },
+						{ "id": "388576", "name": "ZTS-Official-Release", "kind": "cd" }
+					],
+					"targetUserUniqueName": "moaidhathot@microsoft.com",
+					"targetUserDisplayName": "Moaid Hathot",
+					"top": 25
+				}
+			},
+			"dedup": { "key": "{{item.recordKey}}", "mode": "fifo", "fifo": { "maxEntries": 5000, "ttlDays": 30 } },
+			"failurePolicy": "warn"
+		},
+
+		// My authored active PRs; the key moves when a reviewer comments, a new iteration
+		// is pushed or the PR leaves draft. Subscriber: PullRequests/pr-comment-dispatcher.yaml
+		// (replaces the hourly pr-comment-tracker fan-out).
+		"ado-my-active-prs": {
+			"type": "poll-script",
+			"schedule": { "intervalSeconds": 900 },
+			"fetch": {
+				"shell": "pwsh",
+				"scriptFile": "./workspace/orchestrations/Shared/watchers/fetch-active-prs.ps1",
+				"timeoutSeconds": 300,
+				"config": {
+					"mode": "authored",
+					"userUniqueName": "MoaidHathot@microsoft.com"
+				}
+			},
+			"dedup": { "key": "{{item.url}}@{{item.changeToken}}", "mode": "fifo", "fifo": { "maxEntries": 5000, "ttlDays": 30 } },
+			"failurePolicy": "warn"
+		},
+
+		// Non-authored active PRs (including drafts): project-wide personal signals plus
+		// each private repo's all / personal / paths-or-topics rule. Identity, mentions,
+		// activity and clone availability contribute to the change token.
+		// Subscriber: PullRequests/pr-review-dispatcher.yaml (replaces the hourly pr-auto-reviewer fan-out).
+		"ado-assigned-prs": {
+			"type": "poll-script",
+			"schedule": { "intervalSeconds": 900 },
+			"fetch": {
+				"managedMcp": "mail",
+				"shell": "pwsh",
+				"scriptFile": "./workspace/orchestrations/Shared/watchers/fetch-active-prs.ps1",
+				"timeoutSeconds": 300,
+				"config": {
+					"mode": "assigned",
+					"reviewBatchSize": 3,
+					"userUniqueName": "MoaidHathot@microsoft.com"
+				}
+			},
+			"dedup": { "key": "{{item.url}}@{{item.changeToken}}", "mode": "fifo", "fifo": { "maxEntries": 5000, "ttlDays": 30 } },
+			"failurePolicy": "warn"
+		},
+
+		// Orchestration runs that failed since the last tick, grouped per orchestration.
+		// Subscriber: System/diagnose-orchestration-failures.yaml (replaces the hourly
+		// diagnose-auto-failed-orchestrations scheduler).
+		"orchestra-failed-runs": {
+			"type": "poll-script",
+			"schedule": { "intervalSeconds": 900 },
+			"fetch": {
+				"shell": "pwsh",
+				"scriptFile": "./workspace/orchestrations/Shared/watchers/fetch-failed-runs.ps1",
+				"timeoutSeconds": 60,
+				"config": {
+					"serverUrl": "http://127.0.0.1:5100",
+					"lookbackMinutes": 70,
+					"excludeOrchestrations": [
+						"diagnose-orchestration-failures",
+						"diagnose-single-run",
+						"failed-orchestration-diagnoser",
+						"apply-orchestration-fix"
+					]
+				}
+			},
+			"dedup": { "key": "{{item.id}}", "mode": "fifo" },
+			"failurePolicy": "warn"
+		}
+	}
+}

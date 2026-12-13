@@ -1,6 +1,6 @@
 name: pr-card-redelivery
-description: Retry queued PR card updates when ActionView becomes available, even when no PR has changed.
-version: 1.0.0
+description: Deliver queued PR cards and refresh Azure DevOps reviewer votes on active reviews.
+version: 1.1.0
 tags: [PR, ActionView]
 trigger:
   type: scheduler
@@ -13,3 +13,10 @@ steps:
     scriptFile: ../Shared/scripts/publish-pr-card.ps1
     arguments: [flush]
     timeoutSeconds: 240
+  - name: refresh-review-votes
+    type: Script
+    dependsOn: [deliver]
+    shell: pwsh
+    scriptFile: ./refresh-review-context.ps1
+    arguments: [scheduled]
+    timeoutSeconds: 360

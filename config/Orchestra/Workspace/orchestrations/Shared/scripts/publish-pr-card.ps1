@@ -52,10 +52,16 @@ if ($component -ne 'flush') {
     }
 }
 if ($reportFile) {
-    # Validate even when ActionView is offline: don't mark the PR reviewed with an undeliverable report.
-    $validation = & dotnet dnx ActionView.Cli --yes -- validate --file $reportFile --strict | Out-String
-    if ($LASTEXITCODE -ne 0) { throw "Invalid PR report: $validation" }
-    $request.report = Get-Content -LiteralPath $reportFile -Raw -Encoding utf8 | ConvertFrom-Json -Depth 100 -AsHashtable -DateKind String
+    # Validate exactly what we deliver, including when offline. Old report generators emitted
+    # a UI-owned status ('published'), which isn't an ActionView EntryStatus. Never send it.
+    $incoming=Get-Content -LiteralPath $reportFile -Raw -Encoding utf8 | ConvertFrom-Json -Depth 100 -AsHashtable -DateKind String
+    $report=@{};foreach($field in 'type','source','title','subtitle','severity','content','actions','tags'){if($incoming.Contains($field)){$report[$field]=$incoming[$field]}}
+    $tmp=[IO.Path]::GetTempFileName();try {
+        [IO.File]::WriteAllText($tmp,(ConvertTo-Json -InputObject $report -Depth 100 -Compress))
+        $validation = & dotnet dnx ActionView.Cli --yes -- validate --file $tmp --strict | Out-String
+        if ($LASTEXITCODE -ne 0) { throw "Invalid PR report: $validation" }
+    } finally {[IO.File]::Delete($tmp)}
+    $request.report=$report
 }
 Invoke-PrCards $request
 if (Get-Variable prepareError -Scope Local -ErrorAction SilentlyContinue) { throw $prepareError }

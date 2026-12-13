@@ -77,7 +77,7 @@ Use `azdo` for authoritative PR and work-item data. Orchestra connects directly 
 top-level definition or an Authorization header. When the step needs access, the
 operator reviews it in the Portal’s **Authentication inbox**.
 
-## Managed Microsoft 365 MCPs (`calendar`, `mail`, `me`, `m365-copilot`)
+## Managed Microsoft 365 MCPs (`calendar`, `mail`, `me`, `m365-copilot`, `teams`)
 
 These are global, hosted Entra connections defined in `orchestra.mcp.json`.
 Reference the name from a Prompt step. The operator’s inbox shows the exact allowed tools:
@@ -88,6 +88,7 @@ Reference the name from a Prompt step. The operator’s inbox shows the exact al
 | `mail` | `SearchMessagesQueryParameters`, `GetMessage` |
 | `me` | `GetMyDetails` |
 | `m365-copilot` | `copilot_chat` |
+| `teams` | `GetUserPresence`, `ListChats`, `SearchTeamMessagesQueryParameters`, `ListTeams`, `ListChannels`, `ListChannelMessages`, `ListChannelMessageReplies` |
 
 **`workiq` vs focused MCPs — when to choose which:**
 - Prefer **`workiq`** when an orchestration touches multiple M365 concerns
@@ -98,7 +99,7 @@ Reference the name from a Prompt step. The operator’s inbox shows the exact al
   specifically need M365 Copilot (`m365-copilot`) which is not part of
   workiq.
 
-**Auth note:** Work IQ and all four focused MCPs use `auth.approvalInbox`. A step can
+**Auth note:** Work IQ and all five focused MCPs use `auth.approvalInbox`. A step can
 declare `mcpPurpose` to explain its request. Microsoft sign-in starts only when the
 operator chooses **Sign in**. Tool approval is a separate inbox decision.
 The focused mail and calendar lists above do not include sending mail or changing events.
@@ -162,17 +163,11 @@ steps:
 
 ---
 
-## `teams` — Microsoft Teams (local stdio)
+## `teams` — Microsoft Teams (remote)
 
-**Pre-registered and independently authenticated.** `teams` is a **local stdio** MCP (`McpProxy.Samples.Teams.Mcp` via `dnx`)
-registered with `connectOnFirstUse` in `orchestra.mcp.json` (Orchestra 0.17.2+).
-The host only launches the adapter when its route is used. It retains its own
-`user-auth`, message credential checks and cache; a Teams step can still prompt
-for sign-in outside the hosted inbox. Reference it
-by name only — do **NOT** add a top-level `mcps:` entry.
+`teams` is the hosted Agent365 `mcp_TeamsServer`, with silent delegated authentication and read-only tools. Reference the global name. For the deterministic activity scan, the `teams-activity-source` library watcher uses `fetch.managedMcp: teams`; no separate proxy or sign-in task is needed.
 
-**Use for:** dedicated Microsoft Teams tooling — chat messages, channel
-posts, meeting transcripts, Teams search.
+**Use for:** incoming chat messages, channel posts and replies, and Teams message search. For meeting recaps or transcripts, use `workiq`.
 **Do not use for:** calendar / mail / profile work — pick the matching
 focused proxy MCP, or `workiq`.
 
