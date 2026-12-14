@@ -100,3 +100,6 @@ credentials.json
 .npmrc
 
 .conduit-state.json
+
+# Playwright MCP console logs and page snapshots
+.playwright-mcp/
