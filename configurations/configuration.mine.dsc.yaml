@@ -72,3 +72,16 @@ properties:
       settings:
         id: Obsidian.Obsidian
         source: winget
+
+    - resource: PSDscResources/Registry
+      id: Modern_Run_Dialog
+      directives:
+        description: Use the modern Run dialog when pressing Win+R (Settings > System > Advanced > Run dialog)
+        allowPrerelease: false
+      settings:
+        Key: 'HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings'
+        ValueName: Run
+        ValueType: DWord
+        ValueData: '1'
+        Ensure: Present
+        Force: true
