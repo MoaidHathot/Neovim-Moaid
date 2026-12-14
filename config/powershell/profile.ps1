@@ -4,48 +4,6 @@ Set-Alias lg lazygit
 # A native command receives the literal `--` separator PowerShell consumes for functions.
 Set-Alias dnxx (Join-Path $PSScriptRoot 'dnxx.cmd')
 
-function pp
-{
-	[CmdletBinding()]
-	param (
-		[Parameter(Position = 0)]
-		[string]$Path,
-
-		[Alias('c', 'config-file')]
-		[string]$ConfigFile
-	)
-
-	# If no path given, use current directory
-	if (-not $Path) {
-		$Path = Get-Location
-	}
-
-	# If path is a directory, look for main.md inside it
-	if (Test-Path -Path $Path -PathType Container) {
-		$slidePath = Join-Path $Path 'main.md'
-	}
-	else {
-		# Path is a file — use it directly as the slide
-		$slidePath = $Path
-	}
-
-	# Auto-detect config.yaml next to the slide file if not explicitly provided
-	if (-not $ConfigFile) {
-		$slideDir = Split-Path $slidePath -Parent
-		$autoConfig = Join-Path $slideDir 'config.yaml'
-		if (Test-Path $autoConfig -PathType Leaf) {
-			$ConfigFile = $autoConfig
-		}
-	}
-
-	$args_ = @($slidePath)
-	if ($ConfigFile) {
-		$args_ += '--config-file'
-		$args_ += $ConfigFile
-	}
-
-	presenterm @args_
-}
 set-Alias Copy-Path Copy-Location
 set-Alias ccp Copy-Location
 set-Alias ccd Copy-Location
@@ -68,46 +26,6 @@ function ..
 function Get-LocalAppData
 {
 	return ([System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::LocalApplicationData))
-}
-
-function Start-Glaze
-{
-	# `glazewm` on PATH is the console-subsystem CLI shim, so calling it directly
-	# blocks the current tab for as long as the WM runs. Start-Process hands it its
-	# own (hidden) console and returns immediately.
-	$glazeConfigPath = "$env:Moaid_Config_Path/config/glazewm/glazewm_config.yaml"
-	Start-Process -FilePath 'glazewm.exe' -WindowStyle Hidden `
-		-ArgumentList @('start', "--config=$glazeConfigPath")
-}
-
-function Start-Zebar
-{
-	$zebarConfigPath = "$env:Moaid_Config_Path/config/zebar"
-	# zebar.exe is a GUI-subsystem app that calls AttachConsole(ATTACH_PARENT_PROCESS),
-	# so launching it directly binds it to the calling terminal: closing that terminal
-	# sends CTRL_CLOSE_EVENT and kills Zebar. `Start-Process zebar` is not enough --
-	# pwsh would still be the parent it attaches to. The `cmd /c start` wrapper exits
-	# immediately, orphaning zebar.exe so there is no parent console left to attach to.
-	Start-Process -FilePath 'cmd.exe' -WindowStyle Hidden -ArgumentList @(
-		'/c', 'start', '""', 'zebar.exe', 'startup', "--config-dir=$zebarConfigPath"
-	)
-}
-
-function Stop-Zebar
-{
-	Get-Process | Where-Object { $_.ProcessName -eq "zebar" } | Foreach-Object { Stop-Process -id $_.id -Force }
-}
-
-function Restart-Zebar($overrideConfigs = $true)
-{
-	Stop-Zebar
-	# Wait for the old instance to actually die: `zebar startup` no-ops when it
-	# detects a running instance, so starting too early silently does nothing.
-	$deadline = (Get-Date).AddSeconds(2)
-	while ((Get-Process -Name zebar -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) {
-		Start-Sleep -Milliseconds 50
-	}
-	Start-Zebar
 }
 
 function Update-Path
