@@ -177,7 +177,20 @@ vim.keymap.set("n", "<leader>dr", function()
   end
 
   local rel_path = vim.fn.fnamemodify(abs_path, ":.")
-  local cmd = "dotnet run " .. rel_path .. "\n"
+
+  -- Quote the path so files/folders with spaces stay a single argument.
+  -- PowerShell single quotes are literal; an embedded ' is escaped as ''.
+  local shell = require("toggleterm.config").get("shell")
+  if type(shell) == "function" then shell = shell() end
+  local quoted_path
+  if shell:find("pwsh") or shell:find("powershell") then
+    quoted_path = "'" .. rel_path:gsub("'", "''") .. "'"
+  else
+    quoted_path = vim.fn.shellescape(rel_path)
+  end
+
+  -- No trailing newline: term:send() already appends the right one for the shell.
+  local cmd = "dotnet run " .. quoted_path
 
   -- 2. Toggle the existing terminal (same behavior as Ctrl+\)
   -- The default terminal is ID=1
