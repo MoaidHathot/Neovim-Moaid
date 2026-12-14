@@ -112,8 +112,6 @@
 			"type": "local",
 			"command": "mhx",
 			"arguments": [
-				"--mhx-profile",
-				"mapped-feeds",
 				"Azure.Mcp",
 				"--yes",
 				"--",
@@ -127,8 +125,6 @@
 			"type": "local",
 			"command": "mhx",
 			"arguments": [
-				"--mhx-profile",
-				"mapped-feeds",
 				"--yes",
 				"PowerReview",
 				"--",

@@ -2,6 +2,6 @@
   "version": 1,
   "kind": "dotnet-tool",
   "keepChildren": true,
-  "nugetConfig": "${env:APPDATA}/NuGet/NuGet.Config",
-  "arguments": ["--no-http-cache", "--add-source", "https://www.nuget.org/api/v2/"]
+  "sources": ["${env:PRIVATE_LOCAL_NUGET_FEED}", "https://www.nuget.org/api/v2/"],
+  "arguments": ["--no-http-cache"]
 }
