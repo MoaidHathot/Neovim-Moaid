@@ -22,6 +22,7 @@ colours, gestures and connected profile are in `../../../shubbak/shubbak.kdl`.
 | `maxAgents` | Number of individual pills, 1–12; the configured default is 8 |
 | `label` | `harness`, `project`, or `session`; the latter two add a shortened name |
 | `labelLength` | Maximum added-name length, default 10 |
+| `showNumbers` | Put the session's number before its mark/name; default true. With a `label` name it can be left out |
 | `harnessLabels` | Initials/glyphs for harnesses without an icon, or when icons are disabled |
 | `stateGlyphs` | The state symbols, independently configurable |
 
@@ -78,6 +79,12 @@ Each session shows a harness mark followed by its number and status:
 - Grey `○`: idle, when enabled. Grey `…`: state not yet known.
 - `+N`: further matching sessions beyond the configured pill limit.
 
+Those are the publisher's defaults. The settings in these dotfiles draw each session
+as one chip instead: the harness icon and the project name (`label` project,
+`showNumbers` off) on one pill - a `group` in the `with-agents` profile of
+`shubbak.kdl` - tinted by state rather than marked with a symbol (`stateGlyphs` are
+empty): blue working, amber waiting for you, green with an unread result, red on an
+error. Harnesses without a bitmap show the Nerd Font mark in `harnessLabels`.
 Click a session's icon or status to focus its terminal. Click `AI N` to focus the highest-priority
 session; click `+N` to focus the first overflowing session. Questions and errors
 take precedence when space is limited. Existing visible sessions keep their slots

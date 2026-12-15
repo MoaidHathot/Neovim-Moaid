@@ -40,6 +40,7 @@ public sealed record TajAgentOptions(JsonObject Settings)
     public bool ShowUnknown => Flag(Settings, "showUnknown", true);
     public bool ShowCount => Flag(Settings, "showCount", true);
     public bool ShowHarnessIcons => Flag(Settings, "showHarnessIcons", true);
+    public bool ShowNumbers => Flag(Settings, "showNumbers", true);
     public string IconColour => Text(Settings, "iconColour") ?? "#cdd6f4";
     public bool DeduplicateSessions => Flag(Settings, "deduplicateSessions", true);
     public int MaxAgents => Math.Clamp(Number(Settings, "maxAgents", Slots), 1, Slots);
@@ -228,7 +229,12 @@ public sealed class TajAgentModel
             var icon = options.ShowHarnessIcons ? _icons.For(agent.Harness, options.IconColour) : null;
             var name = options.Label switch { "project" => agent.Project, "session" => agent.Label, _ => "" };
             name = string.Concat(name.EnumerateRunes().Take(options.LabelLength).Select(rune => rune.ToString()));
-            values[source] = $"{(icon is null ? options.HarnessLabel(agent.Harness) : "")}{_numbers[key]}{options.StateGlyph(agent.State)}" + (name.Length > 0 ? " " + name : "");
+            // Mark, number and status run together ("OC1●"); a name follows after one
+            // space. Without a number the name can stand in for it, and a mark that
+            // ends in a space (a glyph spaced from its number) is not doubled.
+            var number = options.ShowNumbers ? _numbers[key].ToString(CultureInfo.InvariantCulture) : "";
+            var mark = $"{(icon is null ? options.HarnessLabel(agent.Harness) : "")}{number}{options.StateGlyph(agent.State)}".Trim();
+            values[source] = mark.Length == 0 ? name : name.Length == 0 ? mark : mark + " " + name;
             values[source + ".state"] = agent.State;
             values[source + ".icon"] = icon ?? "";
             targets[i + 1] = agent.TabId;

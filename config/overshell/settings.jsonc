@@ -108,16 +108,26 @@
       "showUnknown": true,
       "deduplicateSessions": true,
       "showCount": true,
-      // Copilot's goggles and OpenCode's two-tone mark match OverShell's tabs.
+      // Copilot's goggles and OpenCode's two-tone mark match OverShell's tabs; Taj
+      // draws each beside its session's name on one pill (a `group` in shubbak.kdl).
       "showHarnessIcons": true,
       "iconColour": "#cdd6f4",
       // The Taj config has twelve slots; fewer can be used, with +N for overflow.
       "maxAgents": 8,
       // harness | project | session. Optional names are shortened to labelLength.
-      "label": "harness",
-      "labelLength": 10,
-      "harnessLabels": { "opencode": "OC", "copilot": "GH", "claude": "CL", "codex": "CX" },
-      "stateGlyphs": { "working": "●", "blocked": "?", "done": "✓", "error": "!", "idle": "○", "unknown": "…", "exited": "×" }
+      "label": "project",
+      "labelLength": 14,
+      // The session's number before its name; with a name it can be left out. Two
+      // sessions in one project then share a name, told apart by their place.
+      "showNumbers": false,
+      // Marks for harnesses without a bitmap (and for all of them with icons off):
+      // Nerd Font glyphs, each followed by a space before the number or name -
+      // OpenCode's frame over a block, Copilot's goggles, Claude's asterisk, Codex's
+      // hexagon.
+      "harnessLabels": { "opencode": "\uDB84\uDCA9 ", "copilot": "\uF4B8 ", "claude": "\uDB81\uDEC4 ", "codex": "\uDB80\uDED8 " },
+      // No state symbols: Taj tints each chip by its state instead - blue working,
+      // solid amber waiting for you, green unread result, solid red error.
+      "stateGlyphs": { "working": "", "blocked": "", "done": "", "error": "", "idle": "", "unknown": "", "exited": "" }
     }
   },
 

@@ -19,8 +19,9 @@ public static class TajAgentsTests
         {
             VisibilityAndIdentity();
             OverflowAndStableSlots();
+            NumbersAndNames();
             await PipeLifecycleAsync();
-            Console.WriteLine($"PASS: {_checks} checks (session visibility, identity, overflow, IPC replay, click, reconnect, shutdown)");
+            Console.WriteLine($"PASS: {_checks} checks (session visibility, identity, overflow, numbers and names, IPC replay, click, reconnect, shutdown)");
             return 0;
         }
         catch (Exception exception)
@@ -91,6 +92,38 @@ public static class TajAgentsTests
         many["settings"]!["maxAgents"] = 100;
         var capped = new TajAgentModel().Render(many);
         Check(capped.Targets.Count == 12 && capped.Values["overshell.overflow"] == "+3", "maximum slots remain bounded and excess agents stay counted");
+    }
+
+    private static void NumbersAndNames()
+    {
+        var tab = Tab("named", "Working");
+        tab["project"] = "Shubbak";
+        tab["sessionTitle"] = "Restyle the bar";
+        var snapshot = Snapshot(new JsonArray(tab));
+        var settings = snapshot["settings"]!;
+        settings["showHarnessIcons"] = false;
+        var model = new TajAgentModel();
+        string Label() => model.Render(snapshot).Values["overshell.agent.1"];
+
+        Check(Label() == "OC1●", "the number is shown by default");
+        settings["label"] = "project";
+        Check(Label() == "OC1● Shubbak", "a project name follows the number");
+        settings["label"] = "session";
+        settings["labelLength"] = 7;
+        Check(Label() == "OC1● Restyle", "a session name is shortened to labelLength");
+        settings["label"] = "project";
+        settings["showNumbers"] = false;
+        Check(Label() == "OC● Shubbak", "showNumbers false names the session without its number");
+        settings["stateGlyphs"] = new JsonObject { ["working"] = "" };
+        settings["harnessLabels"] = new JsonObject { ["opencode"] = "\uDB84\uDCA9 " };
+        Check(Label() == "\uDB84\uDCA9 Shubbak", "a mark spaced for its number is not doubled before a name");
+        settings["label"] = "harness";
+        Check(Label() == "\uDB84\uDCA9", "with neither number nor name the mark stands alone");
+        settings["showHarnessIcons"] = true;
+        settings["label"] = "project";
+        Check(Label() == "Shubbak", "beside a harness icon the name stands alone");
+        settings["label"] = "harness";
+        Check(Label() == "", "an icon with no number, status or name leaves the label empty for the bar to hide");
     }
 
     private static async Task PipeLifecycleAsync()
