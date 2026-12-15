@@ -6,6 +6,7 @@ Set-Alias dnxx (Join-Path $PSScriptRoot 'dnxx.cmd')
 
 set-Alias Copy-Path Copy-Location
 set-Alias ccp Copy-Location
+set-Alias ccf Copy-Location
 set-Alias ccd Copy-Location
 # Set-Alias .. cd..
 
