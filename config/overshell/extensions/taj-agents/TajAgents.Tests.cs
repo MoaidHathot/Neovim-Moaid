@@ -84,9 +84,12 @@ public static class TajAgentsTests
         var limited = model.Render(snapshot);
         Check(limited.Targets.Values.Single() == "second", "waiting session takes priority under a size limit");
         Check(limited.Values["overshell.overflow"] == "+1" && limited.OverflowTarget == "work", "overflow is counted and reachable");
-        Check(limited.Values["overshell.agent.2"] == "", "shrinking clears vacated slots");
+        Check(limited.Values["overshell.agent.2"] == "" && limited.Values["overshell.agent.2.title"] == "" &&
+            limited.Values["overshell.agent.2.summary"] == "", "shrinking clears vacated slots including their tooltips");
         snapshot["settings"]!["showCount"] = false;
-        Check(model.Render(snapshot).Values["overshell.count"] == "", "count can be hidden separately");
+        var hidden = model.Render(snapshot).Values;
+        Check(hidden["overshell.count"] == "" && hidden["overshell.count.icon"] == "" && hidden["overshell.agent.1.icon"] != "",
+            "hiding the counter clears its app icon but keeps the individual sessions");
 
         var many = Snapshot(new JsonArray(Enumerable.Range(0, 15).Select(i => (JsonNode)Tab("t" + i, "Working")).ToArray()));
         many["settings"]!["maxAgents"] = 100;
@@ -111,6 +114,9 @@ public static class TajAgentsTests
         settings["label"] = "session";
         settings["labelLength"] = 7;
         Check(Label() == "OC1● Restyle", "a session name is shortened to labelLength");
+        var details = model.Render(snapshot).Values;
+        Check(details["overshell.agent.1.title"] == "Restyle the bar" &&
+            details["overshell.agent.1.summary"] == "Shubbak · OpenCode · Working", "tooltips keep the full name and project");
         settings["label"] = "project";
         settings["showNumbers"] = false;
         Check(Label() == "OC● Shubbak", "showNumbers false names the session without its number");
@@ -124,6 +130,11 @@ public static class TajAgentsTests
         Check(Label() == "Shubbak", "beside a harness icon the name stands alone");
         settings["label"] = "harness";
         Check(Label() == "", "an icon with no number, status or name leaves the label empty for the bar to hide");
+        tab["sessionTitle"] = "";
+        tab["state"] = "Blocked";
+        details = model.Render(snapshot).Values;
+        Check(details["overshell.agent.1.title"] == "Shubbak" && details["overshell.agent.1.summary"] == "OpenCode · Waiting for you",
+            "an untitled session falls back to its project without repeating it");
     }
 
     private static async Task PipeLifecycleAsync()
@@ -143,13 +154,14 @@ public static class TajAgentsTests
         input.Send(snapshot);
         await Until(() => first.Pinned && first.Values.GetValueOrDefault("overshell.count") == "AI 1", timeout.Token);
         Check(!first.PinnedBeforeSnapshot, "publishes a full snapshot before making the profile visible");
+        var appIcon = first.Values["overshell.count.icon"];
         var writes = first.SignalWrites;
         input.Send(snapshot);
         await Task.Delay(200, timeout.Token);
         Check(first.SignalWrites == writes, "unchanged snapshots cause no IPC writes");
 
         await first.EventAsync("signal", new JsonObject { ["name"] = "announce", ["arguments"] = new JsonArray() }, timeout.Token);
-        await Until(() => first.SignalWrites >= writes + 38, timeout.Token);
+        await Until(() => first.SignalWrites >= writes * 2, timeout.Token);
         Check(first.Values["overshell.agent.1"] == "1●", "Taj announce replays the status without duplicating the icon as initials");
         var icon = JsonNode.Parse(first.Values["overshell.agent.1.icon"])!;
         var pixels = Convert.FromBase64String(icon["pixels"]!.GetValue<string>());
@@ -162,14 +174,18 @@ public static class TajAgentsTests
         Check(click["command"]!.GetValue<string>() == "tab.activate" && click["arguments"]!["target"]!["id"]!.GetValue<string>() == "live", "a bar click addresses the published agent's terminal");
 
         snapshot["tabs"]![0]!["state"] = "Done";
+        snapshot["tabs"]![0]!["sessionTitle"] = "Fix a \"quoted\" title\nsecond line";
         snapshot["tabs"]![0]!["unread"] = true;
         input.Send(snapshot);
-        await Until(() => first.Values.GetValueOrDefault("overshell.agent.1.state") == "done", timeout.Token);
+        await Until(() => first.Values.GetValueOrDefault("overshell.agent.1.summary") == "OpenCode · Unread result", timeout.Token);
+        Check(first.Values["overshell.agent.1.state"] == "done" && first.Values["overshell.agent.1.title"] == "Fix a \"quoted\" title second line",
+            "a title change updates the tooltip as a single signal value");
         snapshot["tabs"]![0]!["unread"] = false;
         input.Send(snapshot);
-        await Until(() => first.Values.GetValueOrDefault("overshell.count") == "", timeout.Token);
-        Check(first.Values["overshell.agent.1"] == "" && first.Values["overshell.agent.1.icon"] == "",
-            "reviewed results clear both their label and icon sources");
+        await Until(() => first.Values.GetValueOrDefault("overshell.agent.1.summary") == "", timeout.Token);
+        Check(first.Values["overshell.count"] == "" && first.Values["overshell.count.icon"] == "" && first.Values["overshell.agent.1"] == "" &&
+            first.Values["overshell.agent.1.icon"] == "" && first.Values["overshell.agent.1.title"] == "",
+            "reviewed results clear their label, icon and tooltip sources");
 
         snapshot["settings"]!["showIdle"] = true;
         snapshot["settings"]!["iconColour"] = "#ff0000";
@@ -178,7 +194,8 @@ public static class TajAgentsTests
         await first.DisposeAsync();
         await using var second = new FakeShubbak(pipeName);
         await Until(() => second.Pinned && second.Values.GetValueOrDefault("overshell.count") == "AI 2", timeout.Token);
-        Check(second.SignalWrites == 38, "Shubbak restart reconnects and restores the current state without polling OverShell");
+        Check(second.SignalWrites == writes && second.Values["overshell.agent.2.summary"] == "GitHub Copilot · Idle",
+            "Shubbak restart restores all sources including the second session's tooltip without polling OverShell");
         var pilotIcon = JsonNode.Parse(second.Values["overshell.agent.2.icon"])!;
         Check(pilotIcon["source"]!.GetValue<string>() == "copilot" && second.Values["overshell.agent.2"] == "2○" &&
             JsonNode.Parse(second.Values["overshell.agent.1.icon"])!["source"]!.GetValue<string>() == "opencode",
@@ -192,6 +209,8 @@ public static class TajAgentsTests
         snapshot["settings"]!["showHarnessIcons"] = false;
         input.Send(snapshot);
         await Until(() => second.Values.GetValueOrDefault("overshell.agent.2.icon") == "", timeout.Token);
+        Check(JsonNode.Parse(second.Values["overshell.count.icon"])!["source"]!.GetValue<string>() == "overshell" &&
+            second.Values["overshell.count.icon"] == appIcon, "the OverShell logo is independent of harness tint and visibility");
         Check(second.Values["overshell.agent.1.icon"] == "" && second.Values["overshell.agent.1"] == "OC1○" &&
             second.Values["overshell.agent.2"] == "GH2○", "disabling icons live restores both text labels and clears the bitmaps");
         input.Complete();

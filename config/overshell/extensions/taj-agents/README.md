@@ -16,7 +16,7 @@ colours, gestures and connected profile are in `../../../shubbak/shubbak.kdl`.
 | `showExited` | Show exited agents; default false |
 | `showUnknown` | Show detected agents whose state is not known yet; default true |
 | `deduplicateSessions` | Count the same harness/session ID once across multiple views |
-| `showCount` | Display `AI N`, the number of sessions passing the visibility filters |
+| `showCount` | Show the OverShell app icon and the number of sessions passing the visibility filters |
 | `showHarnessIcons` | Use the Copilot and OpenCode icons from OverShell's tabs; default true |
 | `iconColour` | Icon foreground as `#RRGGBB`; default `#cdd6f4` |
 | `maxAgents` | Number of individual pills, 1–12; the configured default is 8 |
@@ -85,8 +85,15 @@ as one chip instead: the harness icon and the project name (`label` project,
 `shubbak.kdl` - tinted by state rather than marked with a symbol (`stateGlyphs` are
 empty): blue working, amber waiting for you, green with an unread result, red on an
 error. Harnesses without a bitmap show the Nerd Font mark in `harnessLabels`.
-Click a session's icon or status to focus its terminal. Click `AI N` to focus the highest-priority
-session; click `+N` to focus the first overflowing session. Questions and errors
+Hover either part of a chip to see its full session title, project, harness and
+current status. `overshell.agent.N.title` and `overshell.agent.N.summary` supply
+the two lines even when the chip shows only an icon or a shortened label. Without
+a session title the first line falls back to the tab label, project or session number.
+
+Click a session's icon or status to focus its terminal. Click the OverShell logo
+or the count beside it to focus the highest-priority session. The logo comes from
+the 20 px frame of `OverShell.ico` via `overshell.count.icon`; it hides with the
+count. Click `+N` to focus the first overflowing session. Questions and errors
 take precedence when space is limited. Existing visible sessions keep their slots
 across state changes.
 

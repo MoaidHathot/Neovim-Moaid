@@ -84,13 +84,37 @@ public sealed record TajAgent(string Key, string TabId, string Harness, string S
 public sealed record TajAgentView(TajAgentOptions Options, IReadOnlyDictionary<string, string> Values,
     IReadOnlyDictionary<int, string> Targets, string? AttentionTarget, string? OverflowTarget);
 
-/// <summary>OverShell's harness marks, tinted for Taj's square bitmap widget.</summary>
+/// <summary>OverShell's application icon and the tinted harness marks for Taj's bitmap widget.</summary>
 public sealed class TajHarnessIcons
 {
     private const int Size = 20;
     private uint _colour;
     private string? _openCode;
     private string? _copilot;
+
+    // The 20 px frame of OverShell's Assets/OverShell.ico, top-down premultiplied
+    // BGRA. Keep the app's own colours and avoid depending on a versioned install path.
+    public static string OverShell { get; } = Payload("overshell",
+        "AAAAAAAAAAALCQgwIhsYmC8nI9g1KSbrNSkm6zUpJus1KSbrNSkm6zUpJus1KSbrNSkm6zUpJus1KSbrMCYh2iMcGZsOCwo8AAAAAAAAAAAA" +
+        "AAAAGRMRajUrJ/EqIx//JR8b/yMdGf8jHRn/Ix0Z/yMdGf8jHRn/Ix0Z/yMdGf8jHRn/Ix0Z/yIcGP8iHBj/Jh8a/zUpJfUfGBWJAAAAAAsJ" +
+        "CDA1KyfxIhwY/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8jIBj/U3Ip/2SQL/9MZif/Ih0Y/zEoI/QQDQxIIhsY" +
+        "mCojH/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IRoX/26hMv+M1j3/jNY9/4zWPf9fhy3/IxwZ/yoiHr4vJyPY" +
+        "JR8b/yAaF/8gGhf/LiEb/1s4Jf8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8rLhv/jNY9/4zWPf+M1j3/jNY9/4nQPP8hGhf/NCkk6DUpJusj" +
+        "HRn/IBoX/yAaF//Ebz7//41M/51aNf8gGhf/IBoX/yAaF/8gGhf/IBoX/ygpGv+M1j3/jNY9/4zWPf+M1j3/h807/yAaGP81KSbrNSkm6yMd" +
+        "Gf8gGhf/IBoX/5pZNP//jUz//41M/51aNf8gGhf/IBoX/yAaF/8gGhf/IRoX/2SQL/+M1j3/jNY9/4zWPf9UdSr/IhsY/zUpJus1KSbrIx0Z" +
+        "/yAaF/8gGhf/IxwY/7ZoO///jUz//41M/51aNf8gGhf/IBoX/yAaF/8gGhf/IBoX/0VbJP9WeCr/Pk8i/yAaF/8jHRn/NSkm6zUpJusjHRn/" +
+        "IBoX/yAaF/8gGhf/IxwY/7ZoO///jUz//41M/51aNf8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yMdGf81KSbrNSkm6yMdGf8g" +
+        "Ghf/IBoX/yAaF/8gGhf/IxwY/7ZoO///jUz//41M/4lQMP8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/Ix0Z/zUpJus1KSbrIx0Z/yAa" +
+        "F/8gGhf/IBoX/yAaF/8gGhf/nVo1//+NTP//jUz/mlk0/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8jHRn/NSkm6zUpJusjHRn/IBoX" +
+        "/yAaF/8gGhf/IBoX/51aNf//jUz//41M/7ZoO/8jHBj/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yMdGf81KSbrNSkm6yMdGf8gGhf/" +
+        "IBoX/yAaF/+dWjX//41M//+NTP+2aDv/IxwY/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/Ix0Z/zUpJus1KSbrIx0Z/yAaF/8g" +
+        "Ghf/iVAw//+NTP//jUz/tmg7/yMcGP8sIRr/sGQ5/8tzQP/Lc0D/y3NA/8tzQP+5aTv/OCcc/yAaF/8jHRn/NSkm6zUpJusjHRn/IBoX/yAa" +
+        "F//Lcj///41M/7ZoO/8jHBj/IBoX/1Q1JP/kf0b/5H9G/+R/Rv/kf0b/5H9G/+R/Rv9tQSn/IBoX/yMdGf81KSbrMScj3iUeG/8gGhf/IBoX" +
+        "/zwpHv93Ryz/IxwY/yAaF/8gGhf/IBoX/2c/KP+CTS//gk0v/4JNL/+CTS//cEMq/yMcGP8gGhf/Ix0Z/zUpJuskGxmfKiIe/yAaF/8gGhf/" +
+        "IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8mHxz/KyEewg8MC0A0KyXxIRoX/yAaF/8g" +
+        "Ghf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBoX/yAaF/8gGhf/IBsY/zEpJPIWEQ9fAAAAAB8YFYkzKCXwJyAc/yMd" +
+        "Gf8jHRn/Ix0Z/yMdGf8jHRn/Ix0Z/yMdGf8jHRn/Ix0Z/yMdGf8jHRn/Ix0Z/yYfHP8xKSTyJh4crAAAAAAAAAAAAAAAABEODEwqIh+/Mygl" +
+        "6TUpJus1KSbrNSkm6zUpJus1KSbrNSkm6zUpJus1KSbrNSkm6zUpJus1KSbrKyEewhYRD18AAAAAAAAAAA==");
 
     public string? For(string harness, string colour)
     {
@@ -160,12 +184,15 @@ public sealed class TajHarnessIcons
             pixels[offset + 2] = (byte)((((rgb >> 16) & 255) * alpha + 127) / 255);
             pixels[offset + 3] = alpha;
         }
-        return new JsonObject
+        return Payload(source, Convert.ToBase64String(pixels));
+    }
+
+    private static string Payload(string source, string pixels) =>
+        new JsonObject
         {
             ["handle"] = 0, ["width"] = Size, ["height"] = Size,
-            ["pixels"] = Convert.ToBase64String(pixels), ["source"] = source,
+            ["pixels"] = pixels, ["source"] = source,
         }.ToJsonString();
-    }
 }
 
 /// <summary>Session identity and visibility belong here, in the dotfiles, rather than in either application.</summary>
@@ -211,9 +238,11 @@ public sealed class TajAgentModel
             _slots[Array.IndexOf(_slots, null)] = agent.Key;
         }
 
+        var showCount = options.ShowCount && visible.Length > 0;
         var values = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            [options.Prefix + ".count"] = options.ShowCount && visible.Length > 0 ? $"AI {visible.Length}" : "",
+            [options.Prefix + ".count"] = showCount ? $"AI {visible.Length}" : "",
+            [options.Prefix + ".count.icon"] = showCount ? TajHarnessIcons.OverShell : "",
             [options.Prefix + ".overflow"] = visible.Length > selected.Count ? $"+{visible.Length - selected.Count}" : "",
         };
         var targets = new Dictionary<int, string>();
@@ -223,6 +252,7 @@ public sealed class TajAgentModel
             if (_slots[i] is not { } key)
             {
                 values[source] = values[source + ".state"] = values[source + ".icon"] = "";
+                values[source + ".title"] = values[source + ".summary"] = "";
                 continue;
             }
             var agent = selected[key];
@@ -237,9 +267,33 @@ public sealed class TajAgentModel
             values[source] = mark.Length == 0 ? name : name.Length == 0 ? mark : mark + " " + name;
             values[source + ".state"] = agent.State;
             values[source + ".icon"] = icon ?? "";
+            (values[source + ".title"], values[source + ".summary"]) = Tooltip(agent, _numbers[key]);
             targets[i + 1] = agent.TabId;
         }
         return new(options, values, targets, visible.FirstOrDefault()?.TabId, visible.Skip(selected.Count).FirstOrDefault()?.TabId);
+    }
+
+    // The bar may show only a shortened project name. Keep the full session title
+    // for hover, and let KDL join the lines: newlines separate commands on the pipe.
+    private static (string Title, string Summary) Tooltip(TajAgent agent, int number)
+    {
+        var project = agent.Project.Trim();
+        var title = agent.Label.Trim();
+        if (title.Length == 0) title = project.Length > 0 ? project : $"Session {number}";
+        var harness = agent.Harness.ToLowerInvariant() switch
+        {
+            "opencode" => "OpenCode", "copilot" => "GitHub Copilot", "claude" => "Claude Code",
+            "codex" => "Codex", "generic" or "" => "AI", _ => agent.Harness,
+        };
+        var status = agent.State switch
+        {
+            "working" => "Working", "blocked" => "Waiting for you", "done" => "Unread result",
+            "error" => "Error", "idle" => "Idle", "exited" => "Exited", _ => "Status unknown",
+        };
+        var summary = $"{harness} · {status}";
+        if (project.Length > 0 && !project.Equals(title, StringComparison.OrdinalIgnoreCase))
+            summary = $"{project} · {summary}";
+        return (title, summary);
     }
 
     private static TajAgent ReadAgent(JsonObject tab, TajAgentOptions options)
@@ -254,9 +308,9 @@ public sealed class TajAgentModel
         else if (state is "idle" or "done")
             state = TajAgentOptions.Flag(tab, "unread") || TajAgentOptions.Flag(tab, "needsAttention") ? "done" : "idle";
         if (state is not ("working" or "blocked" or "error" or "done" or "idle" or "exited")) state = "unknown";
-        return new(key, id, harness, state,
-            TajAgentOptions.Text(tab, "sessionTitle") ?? TajAgentOptions.Text(tab, "label") ?? "",
-            TajAgentOptions.Text(tab, "project") ?? "");
+        var title = TajAgentOptions.Text(tab, "sessionTitle");
+        if (string.IsNullOrWhiteSpace(title)) title = TajAgentOptions.Text(tab, "label") ?? "";
+        return new(key, id, harness, state, title, TajAgentOptions.Text(tab, "project") ?? "");
     }
 
     private static int Priority(string state) => state switch
