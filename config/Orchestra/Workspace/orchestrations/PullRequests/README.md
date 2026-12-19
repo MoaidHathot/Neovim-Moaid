@@ -1,8 +1,20 @@
 # PR discovery and ActionView
 
+## PowerReview discovery bridge
+
+Scheduled watchers, manual batches, delivery repair and authored health use `powerreview discover --cursor-stdin` by default. Install PowerReview 0.21.0 or newer as a .NET global tool. No discovery parameters or environment overrides are required. The bridge finds `powerreview` on PATH or in the user's `.dotnet/tools` directory. `ORCHESTRA_POWERREVIEW_EXE` is an optional override for local testing.
+
+`ORCHESTRA_PR_DISCOVERY` is optional:
+
+* `powerreview` (default): pass the existing repo rules, account guard and notification IDs to PowerReview. Mail stays in Orchestra; PowerReview independently verifies mentions. Scheduled discovery uses the separate `orchestra:reviewer` and `orchestra:authored` cache streams. The first poll imports the previous sweep position. Manual batch, repair and health use preview. Stale items are not dispatched.
+* `compare`: return the legacy items and cursor, also run a read-only PowerReview preview and report missing, extra and different IDs in diagnostics. Only the legacy reader queries mail.
+* `legacy`: explicitly select the original PowerShell reader for rollback.
+
+`Shared/scripts/pr-powerreview.ps1` projects results onto the watcher-v1 contract. URL casing, token construction, checkout inventory, batch selection and ActionView receipts continue to use the existing Orchestra conventions. To run the cross-repository offline test, set `POWERREVIEW_ORCHESTRA_DISCOVERY_TEST` to the absolute path of `tests/test-pr-discovery.ps1` in this folder and run `dotnet test cli/PowerReview.slnx --filter FullyQualifiedName~MatchesOrchestra` from PowerReview. It passes synthetic engine output into the PowerShell fixtures and verifies candidate IDs, reasons, mentions, checkout routing, stable deduplication keys and authored health.
+
 The two 15-minute watchers in `orchestra.watchers.json` drive `pr-review-dispatcher` and `pr-comment-dispatcher`. They include active drafts. Authorship wins: a PR you wrote goes to the author workflow, even if your repo rule matches every PR or you are also listed as a reviewer. The two legacy batch entrypoints call the same discovery code; their schedulers stay disabled.
 
-`Shared/watchers/fetch-active-prs.ps1` handles watcher, batch and authored-health requests. It uses `Shared/scripts/pr-discovery.ps1` for Azure DevOps, `pr-repos.ps1` for checkout selection, and `pr-mail.ps1` for resumable notification lookup. Discovery uses one authenticated HTTP client with at most six thread requests in flight.
+`Shared/watchers/fetch-active-prs.ps1` handles watcher, batch and authored-health requests. It uses `Shared/scripts/pr-powerreview.ps1` for Azure DevOps discovery, `pr-repos.ps1` for checkout selection, and `pr-mail.ps1` for resumable notification lookup. Thread requests are bounded to six in flight.
 
 ## Private settings
 
@@ -53,6 +65,8 @@ From the repository root: PowerShell 7.5+, Git, Azure CLI and the .NET 10+ SDK w
 ```powershell
 $pr = 'config/Orchestra/workspace/orchestrations/PullRequests'
 pwsh -NoProfile -File "$pr/tests/test-pr-discovery.ps1"
+pwsh -NoProfile -File "$pr/tests/test-pr-default-reader.ps1"
+pwsh -NoProfile -File "$pr/tests/test-pr-managed-mail.ps1"
 pwsh -NoProfile -File "$pr/tests/test-pr-cards.ps1"
 pwsh -NoProfile -File "$pr/tests/test-review-delivery.ps1"
 pwsh -NoProfile -File "$pr/tests/test-review-context.ps1"

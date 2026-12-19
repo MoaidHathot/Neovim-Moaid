@@ -1,4 +1,5 @@
 #Requires -Version 7.5
+param([switch]$WithPowerReview)
 # Offline fixture checks. No Azure sign-in, mail access, live queue or production state required.
 $ErrorActionPreference='Stop'; Set-StrictMode -Version Latest
 $prDir=Split-Path $PSScriptRoot; $shared=Join-Path $prDir '../Shared/scripts'
@@ -35,6 +36,18 @@ function Discover([string]$Mode,$Cursor=$null,[switch]$Health) {
     Invoke-PrDiscovery -Request @{config=@{mode=$Mode;userUniqueName='me@example.test'};cursor=$Cursor} -Policy $policy -Inventory $inv -Api $mock -Health:$Health -MailReader { @{ids=$fixture.hints;cursor=@{};notes=@()} }
 }
 $a=Discover assigned; Expect @($a.items|ForEach-Object id) @(1,4,5,6,9) 'Scope union, author precedence and false mentions'
+if ($WithPowerReview) {
+    . (Join-Path $shared 'pr-powerreview.ps1')
+    $sample=ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd()) -Depth 80 -DateKind String -AsHashtable
+    $request=@{config=@{mode='assigned'};cursor=$a.cursor}
+    $projected=ConvertTo-PrWatcherResult $sample.reviewer $request $policy $inv $null
+    $diff=Compare-PrDiscoveryResults $a $projected
+    Expect $diff @{missing=@();extra=@();different=@()} 'PowerReview reviewer evidence and identity'
+    Expect $projected.items.changeToken $a.items.changeToken 'Existing watcher keys must survive migration'
+    $nativeHealth=ConvertTo-PrWatcherResult $sample.health @{config=@{mode='authored'}} $policy $inv $null -Health
+    Expect (Compare-PrDiscoveryResults (Discover authored -Health) $nativeHealth -Health) @{missing=@();extra=@();different=@()} 'PowerReview author health'
+    'PASS: PowerReview parity for reviewer candidates, reasons, verified mentions, routing, unchanged tokens and health.'
+}
 Expect $a.items[0].isDraft $true 'Draft included'; Expect $a.items[1].reasons @('optional reviewer') 'Optional reviewer'; Expect $a.items[3].reasons @('required reviewer') 'Required reviewer'
 Expect $a.cursor.mentioned @(5) 'Retain verified outside mention'; $fixture.hints=@(); $b=Discover assigned $a.cursor
 Expect $b.items.changeToken $a.items.changeToken 'No change on repeat'; $inv.dedicated['org/proj/outside']='test-clone'; $c=Discover assigned $b.cursor
