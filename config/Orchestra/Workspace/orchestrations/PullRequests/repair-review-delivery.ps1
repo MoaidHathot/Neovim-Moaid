@@ -3,7 +3,8 @@
 [CmdletBinding()]param([switch]$Apply,[switch]$RefreshPresentation,[int[]]$PrId,[string]$HistoryRoot=(Join-Path $env:LOCALAPPDATA 'OrchestraHost/executions/pr-code-reviewer'))
 $ErrorActionPreference='Stop'; $shared=Join-Path $PSScriptRoot '../Shared/scripts';. (Join-Path $shared 'pr-discovery.ps1');. (Join-Path $shared 'pr-review-report.ps1')
 $stateFile=Join-Path $env:XDG_CONFIG_HOME 'Orchestra/.orchestra/watchers/ado-assigned-prs.state.json';$cursor=if(Test-Path $stateFile){(Get-Content $stateFile -Raw|ConvertFrom-Json -AsHashtable -Depth 100 -DateKind String)['cursor']}
-$live=(Invoke-PrDiscovery @{config=@{mode='assigned'};cursor=$cursor}).items
+. (Join-Path $shared 'pr-powerreview.ps1')
+$live=(Invoke-PrDiscoveryReader @{config=@{mode='assigned'};cursor=$cursor} -Batch).items
 $wanted=@{};foreach($pr in $live){if(!$PrId -or [int]$pr.id -in $PrId){$wanted["$($pr.id)"]=$pr}}
 $found=@{}; $errors=[Collections.Generic.List[string]]::new();$names=Get-PrExpertNames
 foreach($dir in Get-ChildItem -LiteralPath $HistoryRoot -Directory){
