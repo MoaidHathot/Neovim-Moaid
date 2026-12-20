@@ -104,6 +104,9 @@ local function check_power_review(expected)
 	end
 
 	local pr = require("power-review")
+	for _, key in ipairs({ "<leader>pG", "<leader>pW", "<leader>pH" }) do
+		assert(not vim.tbl_isempty(vim.fn.maparg(key, "n", false, true)), "Missing PowerReview mapping: " .. key)
+	end
 	local cli = require("power-review.config").get().cli
 	assert(cli.executable == "auto" and cli.persistent and cli.structured,
 		"CLI configuration was not applied before integrations loaded")
