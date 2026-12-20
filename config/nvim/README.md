@@ -34,11 +34,16 @@ If the checkout is missing or the override is invalid, PowerReview and its
 Neo-tree/Telescope integrations are skipped. Normal editing and file search
 continue to work. An explicit override takes precedence over the sibling path.
 
-Use a PowerReview 0.22+ checkout. The plugin prefers a compatible `powerreview`
+Use a PowerReview 0.28+ checkout. The plugin prefers a compatible `powerreview`
 on PATH (`dotnet tool install -g PowerReview`) and otherwise runs its pinned
 package with .NET 10+ `dnx` using the machine's configured NuGet sources.
 It reuses a local process for asynchronous requests and closes it when idle.
 Run `:checkhealth power-review` to see the selected command.
+
+Use `<leader>pG` for discussions grouped by changed section, `<leader>pH` for
+review history, or `<leader>pW` to choose a workspace. `:PowerReview workspace
+second` opens an independent tab. To inspect several workspaces together, use
+`:PowerReview discussions hunk default,second` (read-only).
 CLI settings live in `$XDG_CONFIG_HOME/PowerReview/powerreview.json`.
 
 After restarting Neovim, use `:PowerReview`, `<leader>pr`, or
