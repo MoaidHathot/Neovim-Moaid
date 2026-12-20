@@ -41,7 +41,7 @@ If a name is not in this catalog, it is not registered — do not fabricate.
 | Azure resources (subscriptions, resource groups, ARM, etc.) | `azure` |
 | Microsoft IcM — read-only (incident lookup, status) | `icm-readonly` |
 | Microsoft IcM — read/write (acknowledge, mitigate, comment) | `icm-full` |
-| PowerReview (PR review tooling — fetch threads, reply, vote, fix branches) | `powerreview` |
+| PowerReview (review snapshots, discussions, local feedback drafts and fix proposals) | `powerreview` |
 | MCP debugging / introspection harness | `debug-mcp` |
 | Persistent state / memory across runs (key-value, lists, history) | `zakira` |
 | Live web search / general research | `recall` |
@@ -251,10 +251,7 @@ steps:
 
 ## `powerreview` — PR review tooling
 
-**Use for:** authoritative PR review workflow — sync threads from the
-remote provider, draft replies, vote (approve / wait-for-author),
-submit reviews, create fix branches (`powerreview/fix/thread-{threadId}`),
-and apply other automated PR actions.
+**Use for:** `reviewing-prs` and `responding-to-comments` via the PowerReview MCP server. Bind `GetReviewBrief` to the current URL, workspace and both commits. Prefer pinned `GetSnapshotHunks` and `GetSnapshotContext` for a supplied snapshot ID. Use `SyncThreads` for live observations, `GetCommentLocations` for coordinates, and `CreateDraftBatch` or `ReplyToThread` for local feedback. Use the exact `branch` and `worktree_path` returned by `CreateFixBranch`. Work evidence is read-only through MCP. Approval, submission, voting, applying and pushing are human-controlled actions outside this tool surface. See the [tool reference](../../powerreview/reviewing-prs/references/TOOLS.md).
 **Do not use for:** generic AzDO operations not specific to review state
 — prefer `azdo`.
 **Step-level reference:**

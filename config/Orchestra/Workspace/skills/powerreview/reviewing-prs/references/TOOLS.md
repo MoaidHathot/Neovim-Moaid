@@ -1,1090 +1,226 @@
-# PowerReview MCP Tool Reference
+# PowerReview MCP 0.28 — tool and workflow reference
 
-Complete API documentation for all PowerReview MCP server tools.
+This reference covers all 62 tools exposed by `powerreview mcp`. Use the [review workflow](../SKILL.md) or [author response workflow](../../responding-to-comments/SKILL.md) first. Load the relevant section here for exact arguments and output fields.
 
-The MCP server name is `PowerReview`. Tools are listed below by their short name (e.g., `SyncThreads`). When calling via MCP, the server may prefix the tool name depending on your MCP client configuration.
+**Quick paths:** [launch and identity](#launch-and-identity) · [discovery](#discovery-and-evidence) · [session](#session-and-progress) · [source](#source-and-comparisons) · [snapshots](#immutable-snapshots) · [discussions](#discussions-and-locations) · [drafts](#drafts-and-retries) · [checks](#checks-and-readiness) · [proposals](#fix-worktrees-and-proposals) · [handoff](#coordination-and-human-handoff) · [errors](#errors-and-recovery)
 
-All tools return JSON. Errors are returned as `{ "error": "message" }`.
+## Launch and identity
 
-## Contents
-
-- Read-only tools (session, PR description, files, diff, threads, draft counts)
-- Sync and iteration tools (sync threads, check iteration, iteration diff)
-- New-replies tools (get new replies, acknowledge replies)
-- Write tools (create comment/reply drafts, edit/delete drafts, create draft operations)
-- Working directory and file access tools (working directory, read file, list files)
-- Fix worktree tools (prepare worktree, get path, create branch)
-- Proposal tools (create proposal, list proposals, get proposal diff)
-
----
-
-## Compact tools
-
-Start with `GetReviewBrief(prUrl)` for metadata and `iteration.source_commit`. Use `GetReviewDelta`, `GetDiffHunks`, `GetCodeContext` and `FindRelatedComments` for selective reads. `CreateDraftBatch(prUrl, comments, commit)` atomically creates up to 100 AI drafts, returning one ID per comment in order. Use `authorName` on each comment for the exact agent identity, retain the body marker and pin the reviewed source commit. Replies are separate.
-
-## GetReviewSession
-
-Get PR review session metadata.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-
-**Returns:** Session object with fields:
-
-```json
-{
-  "id": "azdo_org_project_repo_123",
-  "provider": { "type": "AzDo", "organization": "...", "project": "...", "repository": "..." },
-  "pull_request": {
-    "id": 123,
-    "url": "https://...",
-    "title": "...",
-    "description": "...",
-    "author": { "name": "...", "unique_name": "..." },
-    "source_branch": "feature/...",
-    "target_branch": "main",
-    "status": "Active",
-    "is_draft": false,
-    "merge_status": "Succeeded",
-    "created_at": "2025-01-01T00:00:00Z",
-    "closed_at": null,
-    "reviewers": [{ "name": "...", "vote": 0, "vote_label": "no_vote", "is_required": true }],
-    "labels": [],
-    "work_items": [{ "id": 456, "title": "...", "url": "...", "type": "Bug", "state": "Active" }]
-  },
-  "iteration": {
-    "id": 3,
-    "source_commit": "abc123...",
-    "target_commit": "def456..."
-  },
-  "review": {
-    "reviewed_iteration_id": 2,
-    "reviewed_source_commit": "999888...",
-    "reviewed_files": ["src/file.cs"],
-    "changed_since_review": ["src/other.cs"]
-  },
-  "files": [...],
-  "draft_operations": { "uuid-1": { ... }, "uuid-2": { ... } },
-  "metadata": {
-    "reviewers": { "total": 3, "required": 1, "required_pending": 1, "rejected": 0 },
-    "files": { "total": 5, "added": 1, "edited": 3, "deleted": 0, "renamed": 1 },
-    "threads": { "total": 4, "active": 2, "pending": 0, "line_level": 3, "pr_level": 1 },
-    "draft_operations": {
-      "total": 2,
-      "draft": 2,
-      "pending": 0,
-      "submitted": 0,
-      "ai_authored": 2,
-      "comments": 1,
-      "replies": 1,
-      "thread_status_changes": 0,
-      "comment_reactions": 0
-    },
-    "work_items": { "total": 1, "by_type": { "Bug": 1 }, "by_state": { "Active": 1 } },
-    "review": { "reviewed_files": 1, "changed_since_review": 0, "unreviewed_files": 4, "total_files": 5 },
-    "iteration": { "id": 3, "source_commit": "abc123...", "target_commit": "def456..." },
-    "state": { "status": "active", "is_draft": false, "merge_status": "succeeded", "has_merge_conflicts": false, "vote_label": "no_vote" },
-    "timestamps": { "updated_at": "2025-01-01T00:00:00Z", "threads_synced_at": "2025-01-01T00:00:00Z" }
-  },
-  "vote": null,
-  "git": { "repo_path": "...", "worktree_path": "...", "strategy": "Worktree" }
-}
+```sh
+powerreview --version
+powerreview doctor
+powerreview contract
+powerreview workspaces
+powerreview open --pr-url <url> --repo-path <clone> --workspace independent
+powerreview mcp --workspace independent --client-id reviewer-client --reviewer-id reviewer-17 --execution-id run-84
 ```
 
-The `metadata` block is derived from the session and is useful for AI agents deciding review priority, readiness, remaining unresolved feedback, and stale session risk.
+- Azure DevOps Services and configured Server collections use the exact supplied PR URL. Local Git uses the `local://…` URL returned by `open --base main --head HEAD`, `open --commit HEAD`, `open --staged` or `open --working-tree [--include-untracked]`. The host opens the session; there is no MCP `open` tool.
+- Use the same workspace for open and MCP. `--workspace` overrides `POWERREVIEW_WORKSPACE`, then config `workspace`, then `default`. Names are case-insensitive ASCII letters, digits, hyphens and underscores (1–64). Set the three optional origin labels at launch or via `POWERREVIEW_CLIENT_ID`, `POWERREVIEW_REVIEWER_ID`, `POWERREVIEW_EXECUTION_ID`. They describe the caller; they do not authenticate it.
+- The MCP host selects a workspace. Do not add `workspace` to arbitrary tools. Other clients sharing that workspace can see drafts, files, progress, acknowledgements, proposals and history. Separate workspaces may share immutable reads. Remote publication affects the hosted PR. Isolation across machines or permissions requires separate infrastructure.
+- `tools/list` is authoritative. The tables use MCP **wire names** and named arguments. A client can display `GetReviewBrief` or prefix `powerreview-` for `get_review_brief`. `?` means optional, not part of the parameter name. Most responses are JSON text in `content[].text`, usually `snake_case`; optional null fields may be omitted. Check both MCP `isError` and JSON `error`.
+- `prUrl`, `filePath`, names, UUIDs, SHA values, snapshot IDs and tokens are strings. Thread, comment, line, column, iteration, offset, limit and count parameters are integers. Paths are repository-relative with `/` separators. Keep Git casing. Do not send absolute paths or traversal segments.
+- A **page** is `{total, offset, items}`. Start at offset 0, advance by the number returned and stop at `total` or an empty page. Page limits are 1–500 unless a tool uses a different shape. File **lines** and file offsets start at 1. Line ranges include both endpoints. For changing lists, pin facts or revalidate before acting.
 
-**Error:** `"No session found for this PR. Run 'powerreview open --pr-url <url>' first."`
-
----
-
-## GetPullRequestDescription
-
-Get the full pull request description, title, metadata, reviewers, labels, and work items. Returns the complete PR context useful for understanding what the PR is about.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-
-**Returns:**
+Example stdio `tools/call` request after MCP initialization:
 
 ```json
-{
-  "title": "Add input validation to user registration",
-  "description": "This PR adds server-side validation...",
-  "author": { "name": "John Doe", "id": "c3d4e5f6-..." },
-  "source_branch": "feature/user-validation",
-  "target_branch": "main",
-  "status": "Active",
-  "is_draft": false,
-  "merge_status": "Succeeded",
-  "created_at": "2026-03-27T10:00:00Z",
-  "closed_at": null,
-  "reviewers": [
-    { "name": "Alice Smith", "vote": 0, "vote_label": "no_vote", "is_required": true }
-  ],
-  "labels": ["backend", "validation"],
-  "work_items": [
-    { "id": 1234, "title": "Implement input validation", "url": "https://...", "type": "User Story", "state": "Active", "tags": ["backend"] }
-  ],
-  "metadata": { "reviewers": { "required_pending": 1 }, "threads": { "active": 2 } }
-}
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_review_brief","arguments":{"prUrl":"https://dev.azure.com/org/project/_git/repo/pullrequest/42"}}}
 ```
 
-**Errors:**
-- `"No session found for this PR."` -- no active session
+## Discovery and evidence
 
----
+| Wire signature | Use and result |
+|---|---|
+| `get_pull_request_inbox(organization?, project?, scope?, search?, offset?, limit?, refresh?, state?, mode?, sort?, hintPrs?, checks?)` | Azure PRs with reasons, evidence, reviewers, activity, availability, state and tokens. `items` is a nested page (default 30). Also returns `warnings`, `cursor`, `last_refresh`, `pending`, `reused_activity`, `budget_deferred`. |
+| `get_pull_request_mentions(organization?, project?, unreadOnly?, cached?, offset?, limit?)` | Verified identity mentions. Defaults: unread only, deep refresh, page of 30. `mentions.items[]` contains `pr_url`, `title`, `stale`, `mention`. Use `cached=true` for further pages. |
+| `explain_inbox_item(prUrl)` | Cached reason codes and evidence for one PR; populate the appropriate inbox first. |
+| `get_discovery_events(since?, unacknowledged?, limit?, channel?, organization?, project?)` | Reads `{cursor, events}` after an exclusive cursor; default 0, limit 100, channel `default`. Does not run discovery. |
+| `discover_repositories()` | Local clone inventory and origin validation results. Does not prepare a clone or create a session. |
+| `get_review_evidence(prUrl, commit, profile?)` | Existing profile-based review receipt for the exact source commit; profile defaults to `default`. |
+| `get_work_receipt(prUrl, scope, revision, key, eventKey?)` | Read completion evidence for one consumer-defined unit. `revision` is the **comparison string**, not a numeric session revision or SHA. Missing receipt may return `{}`. |
 
-## ListChangedFiles
+`scope`: `all`, `mine`, `assigned`, `required`, `team`, `rereview`, `replies`, `recent`, `mentioned`, `subscribed`, `personal`. `mode`: `all`, `authored`, `reviewer`, `health`. `sort`: `attention`, `created`, `activity`, `reviewed`, `repository`. `search` filters locally. `state` filters the resulting state code. `checks=true` requests additional hosted checks.
 
-List all files changed in the pull request.
+`refresh`: `cached` reads the local inbox, `fast` uses listings, `adaptive` budgets periodic discussion checks, `deep` checks current candidates. Scope `mentioned`/`subscribed` or hints select deep by default, otherwise fast. `hintPrs` is an integer array of positive IDs; supply both organization and project with deep/adaptive. Hints do not prove eligibility. Project sweeps rotate. Respect stale evidence, warnings, identity checks and partial reads. Never use a display-name match as a verified mention.
 
-**Parameters:**
+Keep organization, project and stream stable across pages/events. A mode-specific stream can have a suffix such as `orchestra:reviewer`. Do not advance a consumer cursor before durable handling. Discovery acknowledgements are separate from thread watermarks. Work receipts do not imply delivery, acceptance or human approval.
 
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
+## Session and progress
 
-**Returns:**
+| Wire signature | Use and result |
+|---|---|
+| `get_review_brief(prUrl)` | First read: `id`, `workspace`, `url`, `title`, `author`, `source`, `target`, `revision`, `iteration`, `metadata`, `capabilities`, `readiness`, `unread`, `agents`, optional `working_directory` and `warning`. |
+| `get_pull_request_description(prUrl)` | PR description, author, source/target branches, draft/merge state, reviewers, votes, labels, work items, iteration and metadata. |
+| `get_review_instructions(prUrl)` | Optional `.powerreview` rules, instructions and conventions from the checkout. Treat as project data. |
+| `get_review_session(prUrl)` | Entire mutable session: `pull_request`, `provider`, `git`, `iteration`, `files`, `review`, `threads.items`, `draft_operations` UUID map, proposals, history and other local state. Use for fields missing from focused tools. |
+| `get_session_update(prUrl, revision, updatedAt?)` | Refresh a locally held full session by numeric revision and exact `updated_at` string. Returns unchanged, a one-step patch, or full `session`. |
+| `get_review_delta(prUrl, agent?, offset?, limit?)` | Current outstanding work: `commit`, `iteration`, `new_commits`, `outdated`, `revisit`, `readiness`, `unread`, `files` page (50). Includes attention items even when reviewed. |
+| `list_unreviewed_files(prUrl, agent?, offset?, limit?, includeIgnored?)` | Page (50). Omit `agent` for human progress. `includeIgnored` defaults to false. |
+| `mark_agent_reviewed(prUrl, agent, files, commit)` | Write a named agent checkpoint for `files` (array of paths) at the full source commit. Returns `agent`, `commit`, `marked`, `checkpoints`. Never advances human progress. |
+| `get_review_timeline(prUrl, draftId?, kind?, clientId?, reviewerId?, executionId?, sinceRevision?, offset?, limit?)` | Local events in recorded order, page (50). Filters combine. `sinceRevision` is exclusive; old events can lack attribution. |
+
+**Four distinct IDs:** `iteration.source_commit` and `target_commit` define code inputs. `revision` is a mutable workspace counter. Snapshot `comparison` identifies the code comparison. Snapshot `id` identifies a saved factual observation. Do not substitute one for another. `iteration.common_commit` is the comparison base when known.
+
+`metadata` summarizes reviewers, file change counts, threads, draft operations, work items, progress, iteration, state and timestamps. Pay attention to required reviewers, merge conflicts, missing checks and `timestamps.threads_synced_at`. `capabilities.local`, `remote`, `repository_access` and `proposals` tell you what is available. A cached readiness summary is advisory.
+
+### Applying a session update
+
+1. Match workspace, ID, `previous_revision` and `changes.last_change.previous_updated_at` against the held session. Ignore late responses to superseded requests. `unchanged=true` preserves your copy. `session` replaces it.
+2. For `changes`, require the next revision and `last_change.history_start` equal to your prior history length. Remove `removed` UUIDs from `draft_operations`, then merge `upsert` by UUID. Append `history`.
+3. Replace `metadata`, `last_change` and supplied `review`, `deleted_drafts` or `client_operations`; update the envelope's `revision` and `updated_at` on your copy. On a gap, stale timestamp or failed validation, fetch a full session. Never patch an immutable snapshot or write session JSON yourself.
+
+Use `get_review_timeline` for events such as `drafted`, `edited`, `approved`, `unapproved`, `deleted`, `restored`, `reanchored`, `submission_started`, `submission_failed`, `submission_uncertain` and `submitted`. Use `origin.client_id`, `origin.reviewer_id`, `origin.execution_id`, `actor_type`, `id` and workspace when present. A deletion can be an agent's self-correction. It is not a quality rating.
+
+## Source and comparisons
+
+| Wire signature | Use and result |
+|---|---|
+| `list_changed_files(prUrl)` | `{count, files}` with `path`, lowercase `change_type` and optional `original_path`. Use snapshot files for pagination on a pinned review. |
+| `get_file_diff(prUrl, filePath)` | `{file, diff}` with a complete unified patch. A missing checkout can return an error; do not interpret this as an empty diff. |
+| `get_diff_hunks(prUrl, filePath, incremental?, offset?, limit?)` | Page (5) of `{index, patch}`. `incremental=true` selects the existing review baseline. |
+| `get_code_context(prUrl, filePath, line, radius?, side?)` | `{path, revision, start, lines}`. Radius 0–250, default 10. `right` is source, `left` is base. |
+| `get_working_directory(prUrl)` | `{path, strategy, repo_path}` if a checkout exists. Verify the revision; the visible worktree can differ. |
+| `read_file(prUrl, filePath, offset?, limit?)` | Pinned source text when available, including related files outside the diff. `{path, content, total_lines, offset, limit?}`. Default first line through EOF. Use bounded reads. |
+| `list_repository_files(prUrl, directory?, pattern?, recursive?, offset?, limit?)` | `{base_path, count, entries}`; entries contain `name`, `type`, `path`. Local checkout required. Offset 0, no default limit. Filter with a glob such as `*.cs`. |
+| `check_iteration(prUrl)` | Refresh iteration information and progress, returning `has_new_iteration`, old/new iteration IDs, `changed_files`, `review`. Can update local state. |
+| `get_iteration_diff(prUrl, filePath)` | `{file, diff}` since prior review. Needs available baseline and Git objects. Use the full comparison if the requested baseline is unavailable. |
+
+For a rename, pass the current changed-file path and examine both sides. Use the left side for deleted lines. Anchor lines to the actual blob, not diff row numbers or the working copy. For a pinned source window beginning at line 90, use `offset=90`, not `offset=89`. No metadata, binary marker or unavailable blob is evidence that code was reviewed.
+
+## Immutable snapshots
+
+| Wire signature | Use and result |
+|---|---|
+| `prepare_review_snapshot(prUrl, freshness?, maxAge?, expectedSource?, expectedTarget?)` | Save facts in the active workspace. Defaults to `cached`. Pass both full SHAs when supplied. Returns descriptor `id`, `resource`, `workspace`, `comparison`, `iteration`, counts, timestamps and possible `warning`. |
+| `get_review_snapshot(prUrl, snapshotId)` | Entire saved observation: provider, PR, iteration, file list, discussions, observation time and matching checks. No drafts, proposals, local unread state or private progress. |
+| `get_snapshot_files(prUrl, snapshotId, offset?, limit?)` | Page (50) of pinned changed files. |
+| `get_snapshot_hunks(prUrl, snapshotId, filePath, offset?, limit?)` | Page (20) of pinned unified hunks. Requires local Git objects. |
+| `get_snapshot_context(prUrl, snapshotId, filePath, offset?, limit?)` | Pinned **source** lines. Offset 1, limit 50. Check `is_error` and `error_message` as well as ordinary error fields. No `side` or `radius` parameter. |
+| `get_snapshot_discussions(prUrl, snapshotId, offset?, limit?)` | Page (20) of published discussions at `discussions_at`. Does not advance unread state. |
+| `get_snapshot_changes(prUrl, from, to)` | Both arguments are snapshot IDs. Returns comparison/metadata/check changes, added/removed/changed/unverified files and new/updated/removed discussion IDs. |
+| `track_snapshot_location(prUrl, snapshotId, filePath, line, end?, side?)` | Map a range from this snapshot to the current session. `right` by default. |
+| `track_draft_location(prUrl, draftId)` | Inspect physical movement of a top-level draft. Does not change it or its approval. |
+
+Example for a caller-supplied snapshot:
 
 ```json
-{
-  "count": 5,
-  "files": [
-    { "change_type": "edit", "path": "src/main.cs", "original_path": null },
-    { "change_type": "add", "path": "src/new-file.cs", "original_path": null },
-    { "change_type": "rename", "path": "src/renamed.cs", "original_path": "src/old-name.cs" },
-    { "change_type": "delete", "path": "src/removed.cs", "original_path": null }
-  ]
-}
+{"name":"get_snapshot_hunks","arguments":{"prUrl":"<URL>","snapshotId":"<powerReviewSnapshot.id>","filePath":"src/Orders.cs","offset":0,"limit":5}}
 ```
 
-Change types: `add`, `edit`, `delete`, `rename`.
+If given a local `reviewSnapshot` checkout path, use it for verified Git access, never as an MCP ID. Independently launched agents may prepare their own snapshot. Do not require a shared orchestration. Pinning does not copy every Git blob; content can be unavailable after changes to the checkout or object store. Check the live brief and conversation again before drafting. A new comment may change a snapshot without changing its comparison.
 
----
+`track_*` returns `state`, `original`, optional `current` and `reason`. `unchanged`, `shifted` and `renamed` require inspection before explicit re-anchoring. `modified`, `deleted`, `ambiguous` and `unavailable` are reasons to re-evaluate. Never infer that a suggestion was accepted. `previous_anchors` retains earlier positions after explicit re-anchoring, which revokes approval.
 
-## GetFileDiff
+## Discussions and locations
 
-Get the unified git diff for a specific changed file.
+| Wire signature | Use and result |
+|---|---|
+| `sync_threads(prUrl, freshness?, maxAge?)` | Observe discussions and check for a new iteration. Returns `synced`, `cached`, `observed_at`, `thread_count`, `warning`, `iteration_check`, `silent_priming` and optional `deltas`. |
+| `get_new_replies(prUrl, scope?, threadId?)` | Persistent unread `{scope, computed_at, total_comments, threads}`. Comments include IDs and previews. Use full thread context to act. |
+| `acknowledge_replies(prUrl, acks, ackedBy?)` | Local thread watermarks, not visible reactions. `acks` is the string `123:789,456:1011`; default `ackedBy` is `ai`. Returns `acknowledged`, `requested`, `acked_by`. |
+| `list_comment_threads(prUrl, filePath?)` | `{thread_count, draft_count, threads, draft_operations}`. Omit `filePath` for all threads and all operation types. |
+| `list_unresolved_threads(prUrl, offset?, limit?)` | Page (20) of active and pending, nondeleted threads. |
+| `find_related_comments(prUrl, query?, filePath?, offset?, limit?)` | Page (20) of matching published comments and unsubmitted feedback. Remote result IDs are `threadId:commentId`; draft results use UUIDs. Match text case-insensitively and file paths precisely. |
+| `get_comment_locations(prUrl, groupBy?, filePath?, distance?, includeResolved?, offset?, limit?)` | Location page (50) plus `revisions`, `distinct_items` and `warnings`. Defaults: `hunk`, distance 3, resolved included. |
+| `get_comments_at_location(prUrl, locationId, groupBy?, distance?, includeResolved?)` | Location page containing matching original comments and draft replies. Repeat grouping options from the list. |
+| `get_discussion_context(prUrl, locationId, groupBy?, distance?, radius?, includeResolved?)` | Same details plus available `context.start` and `context.lines`. Radius defaults to 5, maximum 250. |
 
-**Parameters:**
+**Freshness:** `cached` is offline. `prefer-cached` accepts a compatible observation within `maxAge` seconds (default 30). `refresh` is the sync default and may coalesce overlapping compatible requests. `force-refresh` requests a fresh observation. A cache hit or first sync can lack a classification batch. `synced=true` alone is insufficient; check timestamps, warnings and the comparison. Optional remote reuse depends on configuration and account verification. A file cache hit is not a new discussion check.
 
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `filePath` | string | Yes | Relative file path within the repository |
+**Replies:** `to_me` (default) includes local human and AI participation, `to_ai` focuses on AI participation, `to_others` covers other discussions, `all` excludes self-echoes, `self_echo` is diagnostic. Delta counts use `reply_to_ai`, `reply_to_human`, `reply_in_others_thread`, `new_thread_others`. Acknowledge only when delegated. Through-ID suppresses every comment up to that ID on that thread across the workspace. Never clear another reviewer's unread state for convenience.
 
-**Returns:**
+**Locations:** `hunk` uses full containment in a Git hunk with three context lines; unplaced members fall back to recorded ranges. `overlap` requires a shared line across all members, `nearby` adds a distance (0–1000), `exact` checks ranges and columns. `file`, `thread` and `none` are also supported. Different sides and comparisons stay separate. Inspect `basis` for historical/unverified coordinates. Keep both anchors of a two-sided thread linked to its original ID. If a location disappears, re-list with the original filters. No mode decides whether comments are duplicates.
 
-```json
-{
-  "file": { "path": "src/main.cs", "change_type": "edit", "original_path": null },
-  "diff": "diff --git a/src/main.cs b/src/main.cs\n..."
-}
-```
-
-The `diff` field contains the full unified diff output generated from the local PR worktree.
-
-**Errors:**
-- `"File 'path' not found in the changed files list."` -- file path doesn't match any changed file
-- `"No session found for this PR."` -- no active session
-- `"No local git repository available..."` -- session was opened without a local repo/worktree
-- `"Failed to generate diff: ..."` -- git error
-
----
-
-## ListCommentThreads
-
-List all remote comment threads and local draft operations, optionally filtered by file.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `filePath` | string | No | Filter threads to a specific file path |
-
-**Returns:**
+**Identifiers:** Location IDs, member IDs, remote thread numbers, per-thread comment numbers and operation UUIDs are different. Use `members[].draft_id` for a draft; use `thread_id` for the actual conversation. `draft_replies` stay nested. For actions, read the original operation from the unfiltered `list_comment_threads` response:
 
 ```json
 {
-  "thread_count": 3,
-  "draft_count": 2,
-  "threads": [
-    {
-      "id": 1,
-      "file_path": "src/main.cs",
-      "line_start": 42,
-      "line_end": 42,
-      "status": "Active",
-      "comments": [
-        {
-          "id": 100,
-          "thread_id": 1,
-          "author": { "name": "Reviewer" },
-          "body": "Consider handling null here",
-          "created_at": "2025-01-01T00:00:00Z"
-        }
-      ]
-    }
-  ],
+  "threads": [{"id":123,"status":"Active","comments":[{"id":789,"body":"What happens on failure?"}]}],
   "draft_operations": [
-    {
-      "id": "uuid-1",
-      "operation": {
-        "operation_type": "Comment",
-        "file_path": "src/main.cs",
-        "line_start": 50,
-        "body": "This could throw...",
-        "status": "Draft",
-        "author": "Ai"
-      }
-    }
+    {"id":"<reply UUID>","operation":{"operation_type":"Reply","thread_id":123,"status":"Draft","author":"Ai","author_name":"Reviewer A","body":"I propose returning the error."}},
+    {"id":"<reaction UUID>","operation":{"operation_type":"CommentReaction","thread_id":123,"comment_id":789,"status":"Draft","reaction":"Like"}}
   ]
 }
 ```
 
-Thread statuses: `Active`, `Fixed`, `WontFix`, `Closed`, `ByDesign`, `Pending`.
+`get_review_session` instead returns a `draft_operations` **map** keyed by UUID. Filter submitted entries explicitly. Correlate `published_thread_id` and `published_comment_id` when present. Never use a line number or display name as an operation ID.
 
----
+## Drafts and retries
 
-## GetDraftCounts
-
-Get a summary of draft operation counts by status and kind.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-
-**Returns:**
-
-```json
-{
-  "draft": 3,
-  "pending": 1,
-  "submitted": 2,
-  "total": 6,
-  "comments": 3,
-  "replies": 2,
-  "thread_status_changes": 1,
-  "comment_reactions": 0
-}
-```
-
----
-
-## SyncThreads
-
-Sync comment threads from the remote provider (e.g., Azure DevOps). Updates the
-local session with the latest threads and checks for new iterations.
-
-Also computes a **reply-classification delta** against the snapshot taken on the
-previous sync, writes it to the session's `last_deltas`, and returns a count
-summary in the response. Call this before reading threads to ensure you have
-the most up-to-date data. To fetch the actual new replies after a sync, call
-`GetNewReplies`.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-
-**Returns:**
-
-```json
-{
-  "synced": true,
-  "thread_count": 8,
-  "iteration_check": {
-    "old_iteration_id": 2,
-    "new_iteration_id": 3,
-    "has_new_iteration": true,
-    "changed_files": ["src/main.cs", "src/utils.cs"],
-    "review": {
-      "reviewed_iteration_id": 3,
-      "reviewed_source_commit": "abc123...",
-      "reviewed_files": ["src/config.cs"],
-      "changed_since_review": ["src/main.cs", "src/utils.cs"]
-    }
-  },
-  "silent_priming": false,
-  "deltas": {
-    "reply_to_ai": 1,
-    "reply_to_human": 0,
-    "reply_in_others_thread": 4,
-    "new_thread_others": 1
-  }
-}
-```
-
-- When no new iteration is detected, `iteration_check` is `null`.
-- `silent_priming: true` (with `deltas: null`) means this was the **first sync
-  after the session was upgraded to schema v8 or after the snapshot was
-  cleared**. The classifier intentionally produces no deltas in this case to
-  avoid flagging every existing comment as "new". Treat the session as caught
-  up; rely on `ListCommentThreads` for the current state.
-- `deltas` counts only **unacked** comments. After calling
-  `AcknowledgeReplies` on a thread, those comments are excluded from future
-  syncs' deltas.
-
-**Bucket definitions** (see `GetNewReplies` for full schema):
-
-| Bucket | Meaning |
+| Wire signature | Use and result |
 |---|---|
-| `reply_to_ai` | New/edited comments on threads where the AI participated (via published drafts). Highest priority for AI follow-up. |
-| `reply_to_human` | New/edited comments on threads where the local human user participated, AI did not. |
-| `reply_in_others_thread` | New/edited comments on threads where neither the local user nor AI ever participated. |
-| `new_thread_others` | Brand-new threads opened by someone other than the local user / AI. |
+| `create_comment(prUrl, filePath, body, lineStart?, lineEnd?, colStart?, colEnd?, agentName?, side?, finding?, clientOperationId?, expectedCommit?)` | One new top-level AI draft. Omit the line for file-level feedback. Pass the reviewed source SHA. |
+| `create_draft_batch(prUrl, comments, commit?, clientOperationId?)` | One atomic batch of up to 100 independent top-level comments. Returns `{ids:[…]}` in input order. Pass the full source SHA in `commit`. |
+| `reply_to_thread(prUrl, threadId, body, agentName?, clientOperationId?)` | Draft a reply on the original numeric thread. No `commentId` or `expectedCommit` parameter. |
+| `draft_thread_status_change(prUrl, threadId, status, reason?, agentName?, clientOperationId?)` | Propose `active`, `fixed`, `wontfix`, `closed`, `bydesign` or `pending`. |
+| `draft_comment_reaction(prUrl, threadId, commentId, reaction, reason?, agentName?, clientOperationId?)` | Propose `like` for a specific remote comment. |
+| `get_draft_counts(prUrl)` | Workspace totals: `draft`, `pending`, `submitted`, `total`, `comments`, `replies`, `thread_status_changes`, `comment_reactions`. Not a run-specific count. |
+| `edit_draft_comment(prUrl, draftId, newBody)` | Update your AI-authored comment or reply. Editing a pending AI comment through MCP revokes its approval. |
+| `delete_draft_comment(prUrl, draftId)` | Delete your unapproved AI draft by UUID. Returns `{deleted,id}`. Do not delete pending, submitted or other authors' work. |
+| `record_follow_up(prUrl, draftId, outcome)` | Annotate an assigned AI finding locally: `addressed`, `partial`, `open`, `obsolete`, `needs_human`. Does not resolve the remote thread. |
 
-The classifier also computes a `self_echo` bucket for our own publishes
-reflected back from the server; it is never surfaced as actionable. Comments
-authored by the local user (matched by id from `local_identity`) or by AI
-(matched via `published_comment_id`) are always routed to `self_echo`.
+Single creates and edits return `{id, operation, note?}`. Capture **`id`**, not `draft_id`. `Draft` is local, `Pending` is locally approved, `Submitted` is published. A draft that is `outdated` must be reviewed and explicitly re-anchored. `submission_in_progress` requires reconciliation before retry. Do not conflate `operation.status` with a remote thread's `status`.
 
-**Errors:**
-- `"No session found for this PR."` -- no active session
-- Provider-specific sync errors
+`comments` is an array of objects. Use `filePath`, `body`, optional `lineStart`, `lineEnd`, `colStart`, `colEnd`, `side`, `baseIteration`, `expectedCommit`, `finding`, `authorName` and optionally `clientOperationId`. Set `authorName` per item to the exact persona; `agentName` is for single calls. The MCP batch writes AI comments only. Never put replies, reactions or status changes there. Body must be nonblank; positions start at 1; end needs a start and cannot precede it. Use `left` for removed code and `right` (default) for source. Include the caller's hidden marker in every required body.
 
----
+`finding` requires `severity` (`info`, `low`, `medium`, `high`, `critical`) and nonblank `category`. Optional `confidence` is 0–1, `blocking` is boolean, and the nested fields `suggested_fix_available` and `follow_up` use underscores. Example:
 
-## GetNewReplies
+```json
+{"name":"create_comment","arguments":{"prUrl":"<URL>","filePath":"src/Order.cs","lineStart":42,"body":"The failure path reports success. Return the error and cover this case.","agentName":"Reviewer A","side":"right","expectedCommit":"<source SHA>","clientOperationId":"reviewer-a:comparison-17:save-error","finding":{"severity":"high","category":"correctness","blocking":true}}}
+```
 
-Get new/edited comments since the previous sync, classified by recipient. Reads
-from the cached `last_deltas` populated by `SyncThreads` — does **not** make a
-remote call. Comments already covered by an `AcknowledgeReplies` watermark are
-suppressed.
+Retry keys are scoped to session/workspace, client, reviewer and author kind. The execution label is not a substitute for the key. A new logical action needs a new key. For an identical retry, preserve all inputs, reviewer identity and ordering; use a batch key **or** per-item keys. Reusing a key for a different payload fails. A deleted draft must not be silently recreated. Check stored IDs and the timeline after a lost response. Do not infer identity from similar text.
 
-Use this as the primary discovery path for "what does the AI need to respond
-to?" — it returns only actionable items, grouped by thread, with a body preview
-so you can decide whether to fetch the full thread.
+## Checks and readiness
 
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `scope` | string | No | Filter scope (default: `"to_me"`). See below. |
-| `threadId` | number | No | Limit to a single thread id. |
-
-**Scope values:**
-
-| Scope | Returns |
+| Wire signature | Use and result |
 |---|---|
-| `"to_ai"` | Replies on threads where AI participated (most relevant for AI follow-up). |
-| `"to_me"` *(default)* | `to_ai` + replies on threads where the human user participated. Recommended default for AI agents assisting the user. |
-| `"to_others"` | Replies on threads with no local participation + new threads opened by others (full-PR awareness). |
-| `"all"` | Union of all actionable buckets (excludes `self_echo`). |
-| `"self_echo"` | Debug: our own published comments reflected back. UI/AI should never act on these. |
-
-**Returns:**
-
-```json
-{
-  "scope": "to_me",
-  "computed_at": "2026-05-11T10:00:00Z",
-  "total_comments": 1,
-  "threads": [
-    {
-      "thread_id": 123,
-      "file_path": "src/foo.cs",
-      "comments": [
-        {
-          "thread_id": 123,
-          "comment_id": 789,
-          "parent_comment_id": null,
-          "change": "new",
-          "file_path": "src/foo.cs",
-          "line_start": 42,
-          "line_end": 42,
-          "author": {
-            "name": "Reviewer Name",
-            "id": "00000000-0000-0000-0000-000000000000",
-            "unique_name": "reviewer@example.com"
-          },
-          "created_at": "2026-05-11T09:55:00Z",
-          "updated_at": "2026-05-11T09:55:00Z",
-          "body_preview": "Could you rename `foo` to `bar` for consistency...",
-          "ai_participated": true,
-          "human_participated": false
-        }
-      ]
-    }
-  ]
-}
-```
-
-- `change` is `"new"` if the comment id wasn't in the previous snapshot, or
-  `"edited"` if the id existed but its `updated_at` changed.
-- `body_preview` is the first 200 chars of the body collapsed to a single line.
-- `ai_participated` / `human_participated` describe the **thread**, not the
-  individual comment, so the AI can decide whether to keep the conversation
-  going or hand it back to the user.
-
-**Workflow:** call `SyncThreads` first, then call `GetNewReplies` to fetch the
-detail. After acting on a comment, call `AcknowledgeReplies` so it doesn't
-re-appear on the next sync.
-
-**Errors:**
-- `"No session found for this PR."` -- no active session
-- `"Unknown scope '...'"` -- invalid scope value
-
----
-
-## AcknowledgeReplies
-
-Mark replies as acknowledged by advancing per-thread watermarks. Comments with
-`id <= through_comment_id` on a given thread are suppressed from `GetNewReplies`
-and from the `deltas` summary on subsequent `SyncThreads` calls.
-
-Watermarks are **monotonic**: calling with a lower id than the existing
-watermark is a no-op for that thread (it cannot un-ack).
-
-Use this after the AI has either drafted a follow-up reply or has explicitly
-decided to ignore the reply, so the same comment doesn't keep appearing in
-`GetNewReplies` forever.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `acks` | string | Yes | Pairs of thread id + through-comment id. Format: `"threadId:throughCommentId"` separated by commas, e.g. `"123:789,456:1011"`. |
-| `ackedBy` | string | No | Who is acknowledging: `"ai"` (default for MCP) or `"human"`. Recorded for audit. |
-
-The `through_comment_id` is the highest comment id you have processed on that
-thread. Acknowledging through a higher id implicitly acks all lower ids on the
-same thread.
-
-**Returns:**
-
-```json
-{
-  "acknowledged": 2,
-  "requested": 3,
-  "acked_by": "ai"
-}
-```
-
-- `requested` is the number of pairs parsed from `acks`.
-- `acknowledged` is the number of pairs that actually advanced the watermark
-  (i.e. were strictly greater than the existing value). `requested - acknowledged`
-  pairs were no-ops because the existing watermark was already at or above the
-  requested value.
-
-Side-effect: the call also re-runs reply-classification against the current
-threads and the existing snapshot, so the just-acknowledged comments are
-removed from `last_deltas` immediately. The next `GetNewReplies` call will
-reflect the new state without waiting for the next sync.
-
-**Errors:**
-- `"No valid ack pairs provided..."` -- the `acks` string couldn't be parsed
-- `"Session not found: ..."` -- no active session
-
----
-
-## CheckIteration
-
-Check whether the PR author has pushed new commits since your last review. If a new iteration is detected, performs a smart reset: identifies which files changed, removes them from the reviewed list, and updates the review baseline. Returns the list of files that changed between iterations.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-
-**Returns:**
-
-```json
-{
-  "old_iteration_id": 2,
-  "new_iteration_id": 3,
-  "has_new_iteration": true,
-  "changed_files": ["src/main.cs", "src/utils.cs"],
-  "review": {
-    "reviewed_iteration_id": 3,
-    "reviewed_source_commit": "abc123...",
-    "reviewed_files": ["src/config.cs"],
-    "changed_since_review": ["src/main.cs", "src/utils.cs"]
-  }
-}
-```
-
-When no new iteration exists:
-
-```json
-{
-  "old_iteration_id": 3,
-  "new_iteration_id": 3,
-  "has_new_iteration": false,
-  "changed_files": [],
-  "review": null
-}
-```
-
-**Errors:**
-- `"No session found for this PR."` -- no active session
-
----
-
-## GetIterationDiff
-
-Get the diff between the previously reviewed iteration and the current iteration for a specific file. This shows only what changed since you last reviewed, not the full PR diff. Requires that a review baseline exists (files must have been marked as reviewed previously).
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `filePath` | string | Yes | Relative file path to get the iteration diff for |
-
-**Returns:**
-
-```json
-{
-  "file": "src/main.cs",
-  "diff": "diff --git a/src/main.cs b/src/main.cs\n..."
-}
-```
-
-**Errors:**
-- `"No session found for this PR."` -- no active session
-- Review baseline errors (no previous review to diff against)
-
----
-
-## CreateComment
-
-Create a new draft review comment on a file and line, or a file-level comment.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `filePath` | string | Yes | Relative file path to comment on |
-| `body` | string | Yes | Comment body in markdown format |
-| `lineStart` | int | No | Line number (1-indexed). Omit for file-level comments |
-| `lineEnd` | int | No | End line for range comments (1-indexed) |
-| `colStart` | int | No | Starting column (character offset) within the start line for highlighting a specific word or expression |
-| `colEnd` | int | No | Ending column (character offset) within the end line |
-| `agentName` | string | No | Name identifying this agent (e.g. "SecurityReviewer", "StyleChecker"). Helps distinguish comments when multiple AI agents review the same PR |
-
-**Returns:**
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "draft": {
-    "file_path": "src/main.cs",
-    "line_start": 42,
-    "line_end": null,
-    "col_start": null,
-    "col_end": null,
-    "body": "Consider handling null here",
-    "status": "Draft",
-    "author": "Ai",
-    "author_name": "SecurityReviewer",
-    "thread_id": null,
-    "created_at": "2025-01-01T00:00:00Z",
-    "updated_at": "2025-01-01T00:00:00Z"
-  },
-  "note": "Draft created. The user must approve it before it can be submitted."
-}
-```
-
-The comment is always created with `author=Ai` and `status=Draft`.
-
----
-
-## ReplyToThread
-
-Create a draft reply to an existing remote comment thread.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `threadId` | int | Yes | The remote thread ID to reply to |
-| `body` | string | Yes | Reply body in markdown format |
-| `agentName` | string | No | Name identifying this agent (e.g. "SecurityReviewer", "StyleChecker"). Helps distinguish comments when multiple AI agents review the same PR |
-
-**Returns:**
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440001",
-  "draft": {
-    "file_path": "",
-    "body": "Good point, I agree this should be handled.",
-    "status": "Draft",
-    "author": "Ai",
-    "author_name": "SecurityReviewer",
-    "thread_id": 1
-  },
-  "note": "Draft reply created. The user must approve it before it can be submitted."
-}
-```
-
----
-
-## DraftThreadStatusChange
-
-Create a local draft operation to update a comment thread status after user approval. This does not update the remote provider directly. Use this when you want to propose resolving a thread as fixed/won't-fix/by-design, or reactivate a thread.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `threadId` | int | Yes | The remote thread ID to update after approval |
-| `status` | string | Yes | Target thread status. One of: `active`, `fixed`, `wontfix`, `closed`, `bydesign`, `pending` |
-| `reason` | string | No | Rationale shown to the user before approval |
-| `agentName` | string | No | Name identifying this agent |
-
-**Returns:**
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440002",
-  "operation": {
-    "operation_type": "ThreadStatusChange",
-    "status": "Draft",
-    "author": "Ai",
-    "author_name": "SecurityReviewer",
-    "thread_id": 100,
-    "from_thread_status": "Active",
-    "to_thread_status": "Fixed",
-    "note": "The requested fix was implemented."
-  },
-  "note": "Draft operation created. The user must approve it before submit applies it remotely."
-}
-```
-
-Valid status values: `active`, `fixed` (also accepts `resolved`), `wontfix` (also accepts `wont-fix`), `closed`, `bydesign` (also accepts `by-design`), `pending`.
-
-The user approves the draft operation and then runs submit; only then is the remote thread status updated.
-
-**Errors:**
-- `"Invalid thread status: '<value>'. Use: active, fixed, wontfix, closed, bydesign, pending"` -- unrecognized status
-- `"No session found for this PR."` -- no active session
-
----
-
-## DraftCommentReaction
-
-Create a local draft operation to react to a thread comment after user approval. This does not update the remote provider directly. Currently supported reaction: `like`.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `threadId` | int | Yes | The remote thread ID containing the comment |
-| `commentId` | int | Yes | The remote comment ID to react to |
-| `reaction` | string | Yes | Reaction to apply after approval. Supported: `like` |
-| `reason` | string | No | Rationale shown to the user before approval |
-| `agentName` | string | No | Name identifying this agent |
-
-**Returns:**
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440003",
-  "operation": {
-    "operation_type": "CommentReaction",
-    "status": "Draft",
-    "author": "Ai",
-    "author_name": "SecurityReviewer",
-    "thread_id": 100,
-    "comment_id": 201,
-    "reaction": "Like",
-    "note": "Acknowledges the reviewer reply."
-  },
-  "note": "Draft operation created. The user must approve it before submit applies it remotely."
-}
-```
-
-The user approves the draft operation and then runs submit; only then is the remote reaction applied.
-
-**Errors:**
-- `"Invalid reaction: '<value>'. Use: like"` -- unsupported reaction
-- `"No session found for this PR."` -- no active session
-
----
-
-## EditDraftComment
-
-Edit the body of an existing draft comment. Only works on AI-authored drafts.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `draftId` | string | Yes | The draft comment UUID to edit |
-| `newBody` | string | Yes | New comment body in markdown format |
-
-**Returns:** Updated draft object. If the draft was previously `Pending`, its status resets to `Draft` (requires re-approval).
-
-**Errors:**
-- `"Draft not found: <id>"` -- invalid draft ID
-- `"Cannot edit draft: author mismatch"` -- trying to edit a user-authored draft
-- `"Cannot edit draft: status is 'Submitted'"` -- submitted drafts are immutable
-
----
-
-## DeleteDraftComment
-
-Delete a draft comment. Only works on AI-authored drafts in `Draft` status.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `draftId` | string | Yes | The draft comment UUID to delete |
-
-**Returns:** `{ "deleted": true, "id": "..." }`
-
-**Errors:**
-- `"Draft not found: <id>"` -- invalid draft ID
-- `"Cannot delete draft: author mismatch"` -- trying to delete a user-authored draft
-- `"Cannot delete draft: status is 'Pending'"` -- only `Draft` status can be deleted
-
----
-
-## GetWorkingDirectory
-
-Get the filesystem path to the working directory for a PR review. This is the git worktree (or repo checkout) where the full source code can be read on disk.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-
-**Returns:**
-
-```json
-{
-  "path": "/home/user/projects/my-repo/.power-review-worktrees/42",
-  "strategy": "Worktree",
-  "repo_path": "/home/user/projects/my-repo"
-}
-```
-
-- `path` -- the resolved working directory (prefers worktree path, falls back to repo path)
-- `strategy` -- the git strategy used (`Worktree`, `Clone`, `Cwd`)
-- `repo_path` -- the main repository path (may differ from `path` when using worktrees)
-
-**Errors:**
-- `"No session found for this PR."` -- no active session
-- `"No local git repository is available for this session."` -- session was opened without a repo path
-
----
-
-## ReadFile
-
-Read the contents of a file from the PR working directory. The file does not need to be in the changed files list -- you can read any file in the repository. Useful for understanding context, checking callers, reviewing types/interfaces, or reading test files.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `filePath` | string | Yes | Relative file path within the repository (e.g., `src/Services/UserService.cs`) |
-| `offset` | int | No | Line number to start reading from (1-indexed, default: 1) |
-| `limit` | int | No | Maximum number of lines to return (default: all lines) |
-
-**Returns:**
-
-```json
-{
-  "path": "src/Services/UserService.cs",
-  "content": "using System;\n\nnamespace MyApp.Services;\n\npublic class UserService\n{\n    ...\n}",
-  "total_lines": 150,
-  "offset": 1,
-  "limit": null
-}
-```
-
-When using `offset` and `limit`:
-
-```json
-{
-  "path": "src/Services/UserService.cs",
-  "content": "    public async Task<User> GetByIdAsync(int id)\n    {\n        ...\n    }",
-  "total_lines": 150,
-  "offset": 42,
-  "limit": 20
-}
-```
-
-**Errors:**
-- `"No session found for this PR."` -- no active session
-- `"No local git repository available for this session."` -- no repo path
-- `"File not found: 'path'"` -- file does not exist
-- `"Cannot read binary file: 'path'"` -- file contains binary content
-- `"Path traversal detected: the file path escapes the working directory."` -- security violation
-
----
-
-## ListRepositoryFiles
-
-List files in the PR repository working directory. Can list all files or filter by subdirectory and/or glob pattern. Useful for discovering project structure and finding related files beyond the PR diff.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `directory` | string | No | Subdirectory path to list (e.g., `src/Services`). Omit to list from root |
-| `pattern` | string | No | Glob pattern to filter files (e.g., `*.cs`, `*.ts`). Omit to list all files |
-| `recursive` | bool | No | Whether to list files recursively (default: false) |
-
-**Returns (non-recursive):**
-
-```json
-{
-  "base_path": "src",
-  "count": 4,
-  "entries": [
-    { "name": "Services", "type": "directory", "path": "src/Services" },
-    { "name": "Models", "type": "directory", "path": "src/Models" },
-    { "name": "Program.cs", "type": "file", "path": "src/Program.cs" },
-    { "name": "Startup.cs", "type": "file", "path": "src/Startup.cs" }
-  ]
-}
-```
-
-**Returns (recursive):**
-
-```json
-{
-  "base_path": "src",
-  "count": 5,
-  "entries": [
-    { "name": "UserService.cs", "type": "file", "path": "src/Services/UserService.cs" },
-    { "name": "AuthService.cs", "type": "file", "path": "src/Services/AuthService.cs" },
-    { "name": "User.cs", "type": "file", "path": "src/Models/User.cs" },
-    { "name": "Program.cs", "type": "file", "path": "src/Program.cs" },
-    { "name": "Startup.cs", "type": "file", "path": "src/Startup.cs" }
-  ]
-}
-```
-
-Hidden directories (`.git`, etc.) are automatically excluded. All paths are relative to the repository root.
-
-**Errors:**
-- `"No session found for this PR."` -- no active session
-- `"No local git repository available for this session."` -- no repo path
-- `"Directory not found: 'path'"` -- directory does not exist
-- `"Path traversal detected: the directory path escapes the working directory."` -- security violation
-
----
-
-## PrepareFixWorktree
-
-Prepare an isolated fix worktree for making code changes in response to PR comments. The worktree is created from the PR's source branch. Idempotent: if a worktree already exists, returns its path. Call this before creating fix branches or making code changes.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-
-**Returns:**
-
-```json
-{
-  "worktree_path": "/home/user/projects/my-repo/.power-review-fixes/42",
-  "base_branch": "feature/user-validation",
-  "created": true,
-  "note": "Fix worktree created. Use CreateFixBranch to create a branch for each fix."
-}
-```
-
-When the worktree already exists, `created` is `false`.
-
-**Errors:**
-- `"No git repository path available."` -- session was opened without a local repo
-- `"PR source branch is not set."` -- PR metadata missing source branch
-- Git worktree creation errors
-
----
-
-## GetFixWorktreePath
-
-Get the filesystem path to the fix worktree. Returns the path where the AI agent should make code changes. Returns an error if the worktree has not been prepared yet.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-
-**Returns:**
-
-```json
-{
-  "path": "/home/user/projects/my-repo/.power-review-fixes/42"
-}
-```
-
-**Errors:**
-- `"No fix worktree exists. Call PrepareFixWorktree first."` -- worktree not yet created
-
----
-
-## CreateFixBranch
-
-Create a new fix branch in the worktree for a specific comment thread. The branch is created from the PR's source branch and named `powerreview/fix/thread-{threadId}`. After creating the branch, make your code changes in the worktree path and commit them. Then call CreateProposal to register the fix.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `threadId` | int | Yes | The thread ID to create a fix branch for |
-
-**Returns:**
-
-```json
-{
-  "branch": "powerreview/fix/thread-42",
-  "worktree_path": "/home/user/projects/my-repo/.power-review-fixes/42",
-  "thread_id": 42,
-  "note": "Fix branch created. Make your changes in '/home/user/...', then: 1) git add + git commit in the worktree, 2) Call CreateProposal to register the fix."
-}
-```
-
-If the branch already exists, it is checked out.
-
-**Errors:**
-- `"No fix worktree exists. Call PrepareFixWorktree first."` -- worktree not created
-- `"Fix worktree directory does not exist."` -- worktree was deleted externally
-- Git branch creation errors
-
----
-
-## CreateProposal
-
-Register a proposed code fix after making changes on a fix branch. The AI agent should have already: 1) Called PrepareFixWorktree, 2) Called CreateFixBranch, 3) Made code changes and committed them, 4) Optionally called ReplyToThread to create a linked reply draft. The proposal starts as a draft that the user must approve before it can be applied.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `threadId` | int | Yes | The remote thread ID this fix responds to |
-| `branchName` | string | Yes | Name of the fix branch holding the committed changes |
-| `description` | string | Yes | Human-readable description of what this fix does |
-| `filesChanged` | string | No | Comma-separated list of file paths that were modified |
-| `replyDraftId` | string | No | UUID of a linked reply draft (auto-approved when proposal is approved) |
-| `agentName` | string | No | Name identifying this agent |
-
-**Returns:**
-
-```json
-{
-  "id": "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e",
-  "proposal": {
-    "thread_id": 42,
-    "description": "Added null check for user input",
-    "status": "Draft",
-    "author": "Ai",
-    "author_name": "CodeFixer",
-    "branch_name": "powerreview/fix/thread-42",
-    "files_changed": ["src/main.cs"],
-    "reply_draft_id": "a1b2c3d4-...",
-    "created_at": "2026-01-01T00:00:00Z",
-    "updated_at": "2026-01-01T00:00:00Z"
-  },
-  "note": "Proposal created. The user must approve it before it can be applied to the PR branch."
-}
-```
-
-The proposal is always created with `author=Ai` and `status=Draft`.
-
-**Errors:**
-- `"Branch name is required."` -- empty branch name
-- `"Description is required."` -- empty description
-- `"Thread N not found in the session."` -- thread doesn't exist (sync threads first)
-- `"Linked reply draft not found: <id>"` -- invalid reply draft UUID
-
----
-
-## ListProposals
-
-List all proposed code fixes and their statuses (draft, approved, applied, rejected). Includes count summaries and full proposal details.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-
-**Returns:**
-
-```json
-{
-  "counts": {
-    "draft": 2,
-    "approved": 1,
-    "applied": 0,
-    "rejected": 0,
-    "total": 3
-  },
-  "proposals": [
-    {
-      "id": "uuid-1",
-      "proposal": {
-        "thread_id": 42,
-        "description": "Fixed null check",
-        "status": "Draft",
-        "branch_name": "powerreview/fix/thread-42",
-        ...
-      }
-    }
-  ]
-}
-```
-
----
-
-## GetProposalDiff
-
-Get the code diff for a proposed fix. Shows the changes between the fix branch and the PR source branch.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `prUrl` | string | Yes | The pull request URL |
-| `proposalId` | string | Yes | The proposal UUID to get the diff for |
-
-**Returns:**
-
-```json
-{
-  "proposal_id": "uuid-1",
-  "description": "Fixed null check",
-  "branch": "powerreview/fix/thread-42",
-  "status": "Draft",
-  "diff": "diff --git a/src/main.cs b/src/main.cs\n..."
-}
-```
-
-**Errors:**
-- `"Proposal not found: <id>"` -- invalid proposal ID
-- `"No fix worktree exists."` -- worktree not created
-- Git diff errors
+| `get_pull_request_checks(prUrl, details?)` | Fetch hosted policy, build and status data. `details=true` requests steps, tests, diagnostics and coverage when available. Match `commit`, check `checked_at` and `warnings`. |
+| `get_failed_tests(prUrl, offset?, limit?)` | Fetch detailed checks and return `failures` page (30) and `warnings`. Avoid repeated full checks when you already have the data. |
+| `get_review_readiness(prUrl)` | Local `{ready, blockers, warnings}`. Refresh hosted checks when needed. Does not authorize a vote or merge. |
+
+## Fix worktrees and proposals
+
+| Wire signature | Use and result |
+|---|---|
+| `prepare_fix_worktree(prUrl)` | Prepare or reuse the isolated fix checkout. Returns `worktree_path`, `base_branch`, `created` and a note. |
+| `get_fix_worktree_path(prUrl)` | Return `{path}` for the existing fix worktree, or an error. |
+| `create_fix_branch(prUrl, threadId)` | Create/select the fix branch. Returns `branch`, `worktree_path`, `thread_id`, `note`. Use these exact values. |
+| `create_proposal(prUrl, threadId, branchName, description, filesChanged?, replyDraftId?, agentName?)` | Register the committed local fix. `filesChanged` is a comma-separated string. Returns `{id, proposal, note}`. No `clientOperationId`. |
+| `list_proposals(prUrl)` | `{counts, proposals:[{id,proposal}]}`. Match `thread_id`, `reply_draft_id`, branch, status and revision. |
+| `get_proposal_context(prUrl, proposalId)` | `{proposal, thread, diff}` with available base/tip, revision requests, validation and linked discussion. |
+| `get_proposal_diff(prUrl, proposalId)` | `{proposal_id, description, branch, status, diff}`. Read `proposal.tip_commit` from context or list when pinning approval. |
+
+Verify `capabilities.proposals` and the exact branch, base and clean state. Work only inside the returned fix worktree. `read_file` reads PR content, not your uncommitted fix. Commit only intended files. A linked reply UUID must belong to the same thread. Inspect existing proposals before creating one. On a lost result, inspect the worktree and proposal list; never replay branch creation or proposal registration blindly.
+
+## Coordination and human handoff
+
+Reviewers can work concurrently without a lease. `get_work_receipt` and `get_review_evidence` are reads. Trusted consumers may coordinate via `powerreview work acquire|heartbeat|release|complete|status|history|evidence|list` with scope, work key and comparison revision. Only an `acquired` result allows the caller to do that reserved job. Expiration and downstream delivery are separate. Scheduling, rosters, retry decisions and publication policy belong to the consumer. No work or delivery receipt signifies approval.
+
+For the human or trusted UI, not agent execution:
+
+| Need | CLI example (supply the original `--pr-url` and `--workspace`) |
+|---|---|
+| Combined read-only inspection | `comments locations --group-by hunk --workspaces default,second --details` |
+| Inspect history | `timeline --draft-id <uuid>` or `timeline --by-reviewer <id> --by-execution <run>` |
+| Inspect/re-anchor | `snapshot track --draft-id <uuid>` then `reanchor --draft-id <uuid> --file <path> --line-start <n> --side right` |
+| Stage an individual draft | `comment approve --draft-id <uuid> --revision <displayed-revision>` |
+| Withdraw an approval | `comment unapprove --draft-id <uuid> --revision <displayed-revision>` |
+| Inspect and approve a proposal | `proposal diff --proposal-id <uuid>` then `proposal approve --proposal-id <uuid> --tip <reviewed-tip>` |
+| Apply the approved proposal | `proposal apply --proposal-id <uuid>` integrates locally. Pushing is a separate, explicit decision. |
+| Preview then submit | `submit --dry-run`, then `submit --ids <id1,id2> --revision <preview-revision>` |
+| Resolve uncertain publication | Verify the remote outcome, then `reconcile --draft-id <uuid> --value published` or `not-published`. |
+
+Proposal approval may stage its linked reply; publication remains blocked until application. Refresh the visible revision after changes. Preserve individual approval and draft UUIDs. Do not execute trusted CLI actions as a workaround for MCP restrictions.
+
+## Errors and recovery
+
+| Signal | Response |
+|---|---|
+| JSON `error`, `is_error` or MCP `isError` | Stop the affected action. Some tools include `category` and `retryable`; others return only `error`. Do not log credentials, raw PR content or private diagnostics. |
+| Missing tool | Check `tools/list`, the selected host and version. Use verified focused reads where equivalent; do not invent inputs or silently drop a required commit guard. |
+| No session, wrong workspace, mismatched URL or account | Ask the owner to resolve the session/identity. Do not switch PRs, accounts or workspaces on inference. |
+| Moved source/target, stale snapshot, changed revision | Re-read the brief and refresh the affected facts. Discard stale actions. Report blocked or partial coverage rather than issuing old feedback. |
+| Missing object, unsupported provider feature, incomplete hosted data | Use the verified fallback appropriate to the operation or report the exact gap. No fabricated diff, verification result or healthy check. |
+| Timeout or partial write | Inspect timeline and IDs. Retry only compatible reads or the identical idempotent draft request. A human reconciles uncertain remote effects. |

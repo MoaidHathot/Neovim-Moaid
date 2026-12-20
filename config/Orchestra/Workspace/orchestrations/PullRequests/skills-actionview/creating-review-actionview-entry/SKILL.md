@@ -27,34 +27,28 @@ Before building the entry, you must collect data from PowerReview. The consolida
 
 ### Step 1: Get PR metadata
 
-Call `GetReviewSession(prUrl)` to get:
+Call `GetReviewBrief(prUrl)` first. Verify the session URL, workspace and source/target commits against the current assignment. Use the session's current draft state for actions, even when the code context is pinned. Use `GetPullRequestDescription` for extra metadata. Example brief fields:
 
 ```json
 {
-  "pull_request": {
-    "id": 42,
-    "title": "Add input validation",
-    "url": "https://dev.azure.com/org/project/_git/repo/pullrequest/42",
-    "source_branch": "feature/validation",
-    "target_branch": "main",
-    "author": { "name": "John Doe" }
-  },
-  "files": [
-    { "path": "src/main.cs", "change_type": "Edit" }
-  ]
+  "title": "Add input validation",
+  "url": "https://dev.azure.com/org/project/_git/repo/pullrequest/42",
+  "source": "feature/validation", "target": "main", "author": "John Doe",
+  "workspace": "default", "revision": 7, "metadata": {"files": {"total": 1}}
 }
 ```
 
 ### Step 2: Get all draft comments and replies
 
-Call `ListCommentThreads(prUrl)` to get all threads and drafts. The response includes a `drafts` array. A draft can be a file comment or a reply linked to an existing thread by `draft.thread_id`:
+Call `ListCommentThreads(prUrl)` without a file filter. Select `Comment` and `Reply` rows from `draft_operations[]`. In the examples below `draft` means the row's **operation**, with the wrapper's `id` retained as the action UUID. Distinguish `Draft`, `Pending` and `Submitted`; preserve outstanding drafts from earlier runs when replacing a card.
 
 ```json
 {
-  "drafts": [
+  "draft_operations": [
     {
       "id": "550e8400-e29b-41d4-a716-446655440000",
-      "draft": {
+      "operation": {
+        "operation_type": "Comment",
         "file_path": "src/main.cs",
         "line_start": 42,
         "line_end": 45,
@@ -81,7 +75,9 @@ For draft replies, find the parent thread by `thread_id` and use that thread's f
 
 ### Step 3: Get code diffs for commented files
 
-For each unique file that has draft comments or thread-linked draft replies, call `GetFileDiff(prUrl, filePath)` to get the unified diff when helpful. You'll use this to show code context next to each draft.
+Use `GetCommentLocations` and `GetDiscussionContext` for one code excerpt per location. For an explicitly pinned review use `GetSnapshotHunks` or `GetSnapshotContext` instead. Keep one section and one UUID per draft. A location group is never a merged issue or approval unit. Surface `outdated` or `submission_in_progress` as requiring human verification.
+
+Before rendering, re-read the brief. If the revision changed, reload the action rows. Pass `--workspace <brief.workspace>` on PowerReview commands for a named workspace. A combined view is read-only. Only offer applicable actions for each state: the examples with Save Edit, Approve and Delete are for unapproved drafts. For `Pending`, show the pending state and require explicit unapproval before editing. Do not attach mutations to submitted or uncertain entries.
 
 You don't need the full file diff for every file -- only for files that have draft comments or draft replies tied to file-level threads.
 
@@ -252,7 +248,7 @@ Give each comment a **Save Edit**, **Approve**, and **Delete** action. "Save Edi
 
 > **The `{{content.<draft UUID>}}` in "Save Edit" must match the `id` you set on the "Comment" markdown block.** Because the action lives on the *section* (not the markdown block), you cannot use `{{content.self}}` here — that would resolve to the section, not the comment. Reference the block by its id.
 >
-> **Editing resets approval.** Per PowerReview, editing a draft that was already `Pending` returns it to `Draft` status, so the natural order is **edit → Save Edit → Approve**. "Save Edit" is optional — only needed when the user actually changed the text.
+> **Edit before approval.** The CLI Save Edit action works on a `Draft`. A pending entry requires unapproval and a refresh first. Show the scope of bulk actions: a workspace can contain unrelated operations.
 
 **Put it all together** -- a complete nested section for one draft:
 
@@ -438,11 +434,11 @@ These are the buttons at the top/bottom of the entry:
 
 | PowerReview Source | ActionView Target |
 |---|---|
-| `session.pull_request.title` | Entry `title`: `"PR Review: <title>"` |
-| `session.pull_request.url` | "Open PR" action URL, "View PR" link URL, all action `--pr-url` args |
-| `session.pull_request.source_branch` / `target_branch` | "Pull Request" keyValue `Branch` |
-| `session.pull_request.author.name` | "Pull Request" keyValue `Author` |
-| `session.files.length` | "Pull Request" keyValue `Files Changed` |
+| `brief.title` | Entry `title`: `"PR Review: <title>"` |
+| `brief.url` | "Open PR" action URL, "View PR" link URL, all action `--pr-url` args |
+| `brief.source` / `brief.target` | "Pull Request" keyValue `Branch` |
+| `brief.author` | "Pull Request" keyValue `Author` |
+| `brief.metadata.files.total` | "Pull Request" keyValue `Files Changed` |
 | `consolidated.overallStatus` | Entry `subtitle`, `severity`, `tags` |
 | `consolidated.totalComments` | Entry `subtitle` |
 | `consolidated.totalCriticalIssues` | Alert block (if > 0) |
@@ -474,7 +470,7 @@ Entry Checklist:
 - [ ] Every draft comment or draft reply has its own nested section
 - [ ] Every nested section has Details (keyValue), Comment (markdown), and optionally Code
 - [ ] The "Comment" markdown block has `editable: true` and `id` = the draft UUID
-- [ ] Every nested section has Save Edit, Approve, and Delete actions with the correct draft UUID
+- [ ] Every actionable `Draft` has Save Edit, Approve, and Delete actions with the correct draft UUID and workspace
 - [ ] The Save Edit action's `--body` uses `{{content.<draft UUID>}}` matching the Comment block's `id`
 - [ ] All action commands use the correct prUrl
 - [ ] Entry-level actions include: Open PR, Approve All, Submit Review, Approve PR, Wait for Author, Delete All
@@ -484,8 +480,7 @@ Entry Checklist:
 ## Important notes
 
 - **Draft IDs are critical.** Without them, the per-comment Save Edit/Approve/Delete buttons won't work. Make sure every draft comment or reply UUID is included in the "Details" keyValue, the `id` of the "Comment" markdown block, the `--draft-id` of each action, and the `{{content.<draft UUID>}}` reference in the Save Edit action.
-- **Comment editing.** The "Comment" block is `editable: true` so the user can revise an AI-drafted comment in the dashboard. "Save Edit" pushes that edit back to PowerReview via `powerreview comment edit --body {{content.<draft UUID>}}` (ActionView expands the reference to the block's current text and passes it as one safe argument). Because the action is on the section, reference the block by id — not `{{content.self}}`. Editing an already-approved (`Pending`) draft returns it to `Draft`, so the user re-clicks Approve after saving.
+- **Comment editing.** Only an editable draft gets `editable: true`. Pass the `{{content.<draft UUID>}}` reference as one argv element; never use `{{content.self}}` for an action attached to the section.
 - **The `author_name` field** on drafts identifies which reviewer agent created the comment or reply. If reviewer agents don't pass `agentName` when creating drafts, this field will be null. Make sure the orchestration's reviewer prompts include `agentName`.
 - **Code diffs are optional but valuable.** If fetching per-file diffs is too expensive, the entry still works without them -- the user can read the comment text and navigate to the file manually.
 - **Save the entry using `orchestra_save_file`.** The orchestration's next step will submit it to ActionView via `actionview add --file <path>`.
-

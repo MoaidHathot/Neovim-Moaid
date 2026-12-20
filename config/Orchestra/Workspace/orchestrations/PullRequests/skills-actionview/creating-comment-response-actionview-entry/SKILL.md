@@ -27,24 +27,20 @@ You need four pieces of data to build the entry.
 
 ### Step 1: Get PR metadata
 
-Call `GetReviewSession(prUrl)` to get:
+Call `GetReviewBrief(prUrl)` first. Verify URL, workspace and both commits against the opened review. Use `GetPullRequestDescription` only if additional metadata is needed. Example brief fields:
 
 ```json
 {
-  "pull_request": {
-    "id": 42,
-    "title": "Add input validation",
-    "url": "https://dev.azure.com/org/project/_git/repo/pullrequest/42",
-    "source_branch": "feature/validation",
-    "target_branch": "main",
-    "author": { "name": "John Doe" }
-  }
+  "title": "Add input validation",
+  "url": "https://dev.azure.com/org/project/_git/repo/pullrequest/42",
+  "source": "feature/validation", "target": "main", "author": "John Doe",
+  "workspace": "default", "revision": 7
 }
 ```
 
 ### Step 2: Get comment threads and draft actions
 
-Call `ListCommentThreads(prUrl)` to get all threads, draft replies, and draft operations:
+Call `ListCommentThreads(prUrl)` without a file filter. All operation types share `draft_operations[]`. Here `draft` and `draftOperation` mean the corresponding row's `operation` with its wrapper `id` retained. Match live IDs rather than relying on summary counts. Include outstanding items from earlier runs in the same workspace.
 
 ```json
 {
@@ -64,19 +60,18 @@ Call `ListCommentThreads(prUrl)` to get all threads, draft replies, and draft op
       ]
     }
   ],
-  "drafts": [
+  "draft_operations": [
     {
       "id": "draft-uuid-123",
-      "draft": {
-        "body": "Fixed: added null check for user input.",
+      "operation": {
+        "operation_type": "Reply",
+        "body": "The proposed fix adds a null check for user input.",
         "status": "Draft",
         "author": "Ai",
         "author_name": "CodeFixer",
         "thread_id": 100
       }
-    }
-  ],
-  "draft_operations": [
+    },
     {
       "id": "operation-uuid-789",
       "operation": {
@@ -111,7 +106,8 @@ Call `ListProposals(prUrl)` to get all proposed code fixes:
         "status": "Draft",
         "author": "Ai",
         "author_name": "CodeFixer",
-        "branch_name": "powerreview/fix/thread-100",
+        "branch_name": "<returned branch>",
+        "tip_commit": "<inspected proposal tip>",
         "files_changed": ["src/main.cs"],
         "reply_draft_id": "draft-uuid-123"
       }
@@ -124,19 +120,21 @@ A proposal has `thread_id` linking it to the comment thread, and optionally `rep
 
 ### Step 4: Get targeted context and proposal diffs
 
-For each proposal, call `GetProposalDiff(prUrl, proposalId)`:
+Use `GetProposalContext(prUrl, proposalId)` to inspect the current proposal, its pinned `tip_commit`, thread and diff together. `GetProposalDiff` alone returns the following compact shape:
 
 ```json
 {
   "proposal_id": "proposal-uuid-456",
   "description": "Added null check for user input",
-  "branch": "powerreview/fix/thread-100",
+  "branch": "<returned branch>",
   "status": "Draft",
   "diff": "diff --git a/src/main.cs b/src/main.cs\n..."
 }
 ```
 
-For file/line-specific comments, optionally call `GetFileDiff(prUrl, filePath)` to include a small hunk around the commented line. Do not fetch or embed full PR diffs just to satisfy the ActionView template. PR-level comments and text-only discussions can omit Code Context.
+Use `GetCommentLocations` followed by `GetDiscussionContext` with the same grouping for targeted context. For pinned code, prefer `GetSnapshotHunks` or `GetSnapshotContext`. Location IDs select excerpts only. Keep each thread, comment, draft and proposal distinct. PR-level comments may omit Code Context.
+
+Recheck `brief.revision` before rendering; reload changed operations. Include the original `--workspace <brief.workspace>` in named-workspace commands. Only offer Save Edit, Approve and Delete on applicable unapproved drafts. Render `Pending` as already staged and require human unapproval before editing. Never attach mutations to submitted, outdated or uncertain entries. A proposal approval must include the exact inspected `--tip`; withhold it if the tip cannot be verified. The runtime template governs presentation, never authorization.
 
 ## Linking the data together
 
@@ -153,8 +151,8 @@ Thread (id: 100)
 
 For each thread that was addressed:
 1. Find the thread in `threads` by ID
-2. Get the last comment in the thread (the reviewer's comment the AI is responding to)
-3. Find the draft reply in `drafts` where `draft.thread_id == thread.id`
+2. Match the event's exact comment ID and version in that thread; later comments may be from other people or the PR author.
+3. Select the `Reply` from `draft_operations` by `replyDraftId` and `operation.thread_id`. Retain the wrapper UUID.
 4. Find draft operations in `draft_operations` where `operation.thread_id == thread.id` (if any)
 5. Find the proposal in `proposals` where `proposal.thread_id == thread.id` (if any)
 6. If there's a proposal, get the diff via `GetProposalDiff`
@@ -264,7 +262,7 @@ Each addressed comment becomes a nested section. The section title should identi
 }
 ```
 
-- `Commenter` -- the name of the person who left the original comment (from `thread.comments[last].author.name`)
+- `Commenter` -- the name on the matched event comment (`matchedComment.author.name`), even if the thread has newer replies
 - `Action` -- "Reply", "Code Fix", "Won't Fix", "By Design", "Fixed", or "Acknowledge"
 - `Agent` -- from `draft.author_name`, draft operation `author_name`, or proposal `author_name`
 - `Reply Draft ID` -- the draft UUID (needed for per-response actions)
@@ -450,7 +448,7 @@ The `{{content.<draft UUID>}}` in "Save Edit" must match the `id` on the "AI Res
       "command": {
         "type": "cli",
         "program": "powerreview",
-        "args": ["proposal", "approve", "--pr-url", "<prUrl>", "--proposal-id", "<proposal UUID>"]
+        "args": ["proposal", "approve", "--pr-url", "<prUrl>", "--proposal-id", "<proposal UUID>", "--tip", "<inspected proposal tip>"]
       },
       "onSuccess": "keep"
     },
@@ -555,7 +553,7 @@ The `{{content.<draft UUID>}}` in "Save Edit" must match the `id` on the "AI Res
       "command": {
         "type": "cli",
         "program": "powerreview",
-        "args": ["proposal", "approve", "--pr-url", "https://dev.azure.com/org/project/_git/repo/pullrequest/42", "--proposal-id", "proposal-uuid-456"]
+        "args": ["proposal", "approve", "--pr-url", "https://dev.azure.com/org/project/_git/repo/pullrequest/42", "--proposal-id", "proposal-uuid-456", "--tip", "<inspected proposal tip>"]
       },
       "onSuccess": "keep"
     },
@@ -676,13 +674,13 @@ Only include bulk proposal actions such as "Approve All Proposals" or "Apply All
 
 | PowerReview Source | ActionView Target |
 |---|---|
-| `session.pull_request.title` | Entry `title`: `"PR Comment Responses: <title>"` |
-| `session.pull_request.url` | All action `--pr-url` args, "View PR" link, "Open PR" action |
-| `session.pull_request.source_branch` / `target_branch` | "Pull Request" keyValue `Branch` |
-| `session.pull_request.author.name` | "Pull Request" keyValue `Author` |
+| `brief.title` | Entry `title`: `"PR Comment Responses: <title>"` |
+| `brief.url` | All action `--pr-url` args, "View PR" link, "Open PR" action |
+| `brief.source` / `brief.target` | "Pull Request" keyValue `Branch` |
+| `brief.author` | "Pull Request" keyValue `Author` |
 | `thread.id` | Per-response "Details" keyValue `Thread ID` |
-| `thread.comments[last].author.name` | Per-response "Details" keyValue `Commenter` |
-| `thread.comments[last].body` | Per-response "Original Comment" markdown body |
+| `matchedComment.author.name` | Per-response "Details" keyValue `Commenter` |
+| `matchedComment.body` | Per-response "Original Comment" markdown body |
 | `thread.file_path` | Per-response "Details" keyValue `File`, section title |
 | `thread.line_start` | Per-response "Details" keyValue `Lines`, section title |
 | `draft.id` (UUID) | Per-response "Details" keyValue `Reply Draft ID`, the `id` on the "AI Response" markdown block, the Save Edit/Approve/Delete Reply action `--draft-id`, and the `{{content.<id>}}` body reference in Save Edit |
@@ -749,7 +747,7 @@ Entry Checklist:
 - **Pair original comments with AI responses via `thread_id`.** The thread ID is the key that connects everything: the original comment, the draft reply, draft operation, and proposal.
 - **Not all threads are addressed.** Only include threads where the AI created a draft reply, draft operation, and/or a proposal. Skip threads with no AI response/action.
 - **Per-response actions are conditional.** Reply drafts get Save Edit/Approve/Delete Reply, draft operations get Approve/Delete Operation, and code fix proposals get Approve/Reject Proposal. Don't include actions for artifacts that do not exist on that response.
-- **Reply editing.** For reply responses, the "AI Response" block is `editable: true` so the user can revise the reply in the dashboard; "Save Edit" pushes it back to PowerReview via `powerreview comment edit --body {{content.<draft UUID>}}` (reference the block by its `id`, not `{{content.self}}`, since the action lives on the section). Editing an approved (`Pending`) reply returns it to `Draft`, so re-click Approve after saving. Only reply drafts are editable — operations and proposals are not.
+- **Reply editing.** Editable reply drafts use `{{content.<draft UUID>}}` as one argv element. A pending reply must be unapproved first. Operations and proposals are not editable reply text.
 - **Proposal diffs may be large.** If a proposal diff is very long, consider truncating it and adding a note that the full diff is available via `powerreview proposal diff --pr-url <url> --proposal-id <id>`.
-- **The `reply_draft_id` on proposals links replies to proposals.** When a proposal is approved, the linked reply is auto-approved too. This means the user can approve the proposal and the reply goes to Pending automatically.
+- **Linked replies.** Proposal approval can stage a linked draft reply. Submission is blocked until the fix is applied. Approval, application, pushing and submission are separate user actions.
 - **Save the entry using `orchestra_save_file`.** The orchestration's next step submits it to ActionView via `actionview add --file <path>`.
