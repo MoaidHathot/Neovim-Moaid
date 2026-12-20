@@ -2,6 +2,8 @@
 
 ## PowerReview discovery bridge
 
+PowerReview 0.22+ overlaps independent list queries and uses adaptive discussion refresh on scheduled reads. Incoming mail IDs, pending retries, rotating sweep pages, new PRs and changed metadata always trigger verification. The oldest due background discussions are revisited first. An unchanged commit alone never rules out a new mention. Manual and shadow passes continue to request full verification. Earlier versions ignore the adaptive policy flag.
+
 Scheduled watchers, manual batches, delivery repair and authored health use `powerreview discover --cursor-stdin` by default. Install PowerReview 0.21.0 or newer as a .NET global tool. No discovery parameters or environment overrides are required. The bridge finds `powerreview` on PATH or in the user's `.dotnet/tools` directory. `ORCHESTRA_POWERREVIEW_EXE` is an optional override for local testing.
 
 `ORCHESTRA_PR_DISCOVERY` is optional:

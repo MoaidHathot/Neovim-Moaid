@@ -43,6 +43,7 @@ try {
     $initialWatermark=[datetimeoffset]$request.cursor.mail.live.from
     $first=Invoke-PrDiscoveryReader $request
     Check ($lastArguments -contains 'reviewer' -and $lastArguments -notcontains '--preview') 'Scheduled reviewer mode missing'
+    Check ($lastPayload.discovery.adaptive_refresh -eq $true) 'Scheduled reads should use adaptive discussion refresh'
     Check (($lastPayload.hints -join ',') -eq '9,11,12') 'Pending, confirmed and mail IDs must be combined'
     Check ($lastPayload.sweep.skip -eq 80 -and $first.cursor.sweep.skip -eq 120) 'Legacy sweep position lost'
     Check ($first.cursor.powerReviewCursor -eq 1 -and $first.cursor.pending[0] -eq 17) 'New cursor not projected'
@@ -55,6 +56,7 @@ try {
     Check ($second.cursor.mail.live.from -eq $previous -and $second.diagnostics.message -match 'mail unavailable') 'Mail failure advanced its watermark'
     $null=Invoke-PrDiscoveryReader @{config=@{mode='authored'}} -Batch
     Check ($lastArguments -contains 'authored' -and $lastArguments -contains '--preview') 'Manual authored batch must be read-only'
+    Check ($lastPayload.discovery.adaptive_refresh -eq $false) 'Manual batches require full discussion verification'
     $null=Invoke-PrDiscoveryReader @{config=@{mode='authored'}} -Health
     Check ($lastArguments -contains 'health' -and $lastArguments -contains '--preview') 'Authored health must be read-only'
     'PASS: default PowerReview, scheduled sweep, mail IDs, second tick, retry state and manual previews.'
