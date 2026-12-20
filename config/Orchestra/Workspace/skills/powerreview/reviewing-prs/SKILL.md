@@ -106,7 +106,9 @@ When reviewing a diff, look for:
 
 ### Step 4: Sync and check existing threads
 
-First, call `SyncThreads` to fetch the latest comment threads from the remote provider and check for new iterations. This ensures you have up-to-date data before reading threads.
+If the current review supplies `powerReviewSnapshot.id`, use `GetSnapshotFiles`, `GetSnapshotHunks`, `GetSnapshotContext` and `GetSnapshotDiscussions` when available to read that pinned comparison. `reviewSnapshot` remains the verified local Git path. Each reviewer can also use focused tools independently. For hosted reviews, use `SyncThreads` with `freshness: "prefer-cached"` and `maxAge: 30` for an ordinary discussion check when supported. For a notification or a required fresh observation, request `force-refresh`. Treat missing timestamps or warnings as incomplete data. A cache hit gives no new classification batch; read persistent unread replies. Recheck `GetReviewBrief` against the dispatched source and target before drafting.
+
+Use `GetCommentLocations` to inspect nearby comments. A shared line or hunk does not establish agreement or duplication. When retrying creation, use a stable reviewer- and revision-specific `clientOperationId` for that same operation only. A separate finding or an independent execution needs a separate ID.
 
 The response includes both an `iteration_check` (new commits by the author) **and** a `deltas` summary (counts of new/edited reviewer comments classified by recipient: `reply_to_ai`, `reply_to_human`, `reply_in_others_thread`, `new_thread_others`). When doing an **incremental re-review** on a new iteration, read reviewer deltas before adding new comments — this avoids duplicating feedback that just arrived from another reviewer. If `deltas.reply_in_others_thread > 0` or `deltas.new_thread_others > 0`, call `GetNewReplies(prUrl, scope="to_others")` to inspect them; this is a pure cache read with no remote call. If `silent_priming` is `true`, the deltas were intentionally suppressed (first sync after upgrade) — fall back to scanning `ListCommentThreads`.
 

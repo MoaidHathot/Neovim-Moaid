@@ -56,5 +56,6 @@ try {
     if ($session.iteration.source_commit -ne $sha -or $session.iteration.target_commit -ne $target) {throw 'PR iteration changed while preparing the snapshot; retry discovery'}
     $pr.prUrl=$url;$pr.url=$url;$pr.id=$l.id;$pr.prId=$l.id;$pr.prTitle=$live.title;$pr.title=$live.title;$pr.createdBy=$live.createdBy.displayName;$pr.author=$pr.createdBy
     $pr.iterationId=$session.iteration.id;$pr.lastMergeSourceCommitId=$sha;$pr.targetCommit=$target;$pr.reviewSnapshot=$work;$pr.powerReviewOpenPrUrl=$url;$pr.powerReviewOpenStatus=$opened['action'] ?? 'opened-or-refreshed'
+    Set-PrPowerReviewSnapshot $pr $session
     ConvertTo-Json -InputObject $pr -Depth 100 -Compress
 } finally {$lease.Dispose()}

@@ -13,6 +13,29 @@ function Set-PrAdoSnapshot($Pr,$Live,[string]$At) {
     }
 }
 
+function Set-PrPowerReviewSnapshot($Pr, $Session) {
+    # Reviewers can also run independently. A snapshot is a compact optional
+    # reference and never substitutes for checking a newer live revision.
+    [void]$Pr.Remove('powerReviewSnapshot')
+    if (!$Session['workspace']) { return }
+    $source = $Pr.lastMergeSourceCommitId
+    $target = $Pr.targetCommit
+    $argsList = @('snapshot','prepare','--pr-url',$Pr.prUrl,'--workspace',$Session.workspace,
+        '--expected-source',$source,'--expected-target',$target,'--freshness','cached','--client-id','orchestra')
+    try {
+        $response = Invoke-PrProcess powerreview $argsList 20
+        if ($response.Code) { return }
+        $pin = ConvertFrom-Json -InputObject $response.Text -AsHashtable -Depth 20 -DateKind String
+        if ($pin.id -notmatch '^[0-9a-f]{64}$' -or $pin.workspace -cne $Session.workspace -or
+            $pin.resource -cne $Session.id -or $pin.iteration.source_commit -ne $source -or
+            $pin.iteration.target_commit -ne $target) { return }
+        $Pr.powerReviewSnapshot = @{id=$pin.id; workspace=$pin.workspace; discussionsAt=$pin['discussions_at']}
+    } catch {
+        # The verified checkout and existing on-demand reads are still usable.
+        return
+    }
+}
+
 function Get-PrVoteText($Value) {
     switch ([string]$Value) {
         '10' {'Approved'} '5' {'Approved with suggestions'} '0' {'No vote yet'}
