@@ -18,6 +18,10 @@ All tools return JSON. Errors are returned as `{ "error": "message" }`.
 
 ---
 
+## Compact tools
+
+Start with `GetReviewBrief(prUrl)` for metadata and `iteration.source_commit`. Use `GetReviewDelta`, `GetDiffHunks`, `GetCodeContext` and `FindRelatedComments` for selective reads. `CreateDraftBatch(prUrl, comments, commit)` atomically creates up to 100 AI drafts, returning one ID per comment in order. Use `authorName` on each comment for the exact agent identity, retain the body marker and pin the reviewed source commit. Replies are separate.
+
 ## GetReviewSession
 
 Get PR review session metadata.

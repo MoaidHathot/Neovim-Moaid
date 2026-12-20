@@ -692,7 +692,7 @@ steps:
 
       Follow the 'creating-comment-response-actionview-entry' skill to build the entry. Ensure the entry satisfies all required blocks from the template above. Key steps:
 
-      1. Call GetReviewSession to get PR metadata (title, URL, branches, author)
+      1. Call GetReviewBrief for PR metadata (title, URL, source/target branches, author). Fetch only needed hunks, ranges and threads; use GetReviewSession only for missing details.
       2. Call ListCommentThreads to get all threads, draft replies, and draft operations with their UUIDs
          Include still-pending replies, operations and proposals from earlier runs. This component replaces its previous snapshot; keep their editable UUIDs and approval actions until PowerReview says they are no longer pending.
       3. Call ListProposals to get all proposals with their UUIDs

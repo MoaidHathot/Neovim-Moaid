@@ -339,8 +339,11 @@ steps:
            realistically raise
          - leave draft comments only if meaningful issues are found
          - treat zero comments as valid when there is nothing substantive to add
-         - use the PowerReview MCP CreateComment tool with the PR URL from the
-           review session data
+         - use the PR URL from the review session data for GetReviewBrief,
+           then load relevant hunks, GetCodeContext ranges and threads
+         - use CreateDraftBatch for multiple new findings, with the reviewed
+           commit and each comment's authorName set to the exact agentName;
+           count confirmed draft IDs, preserve markers and use CreateComment for singles
          - keep one issue per comment
          - include the exact agentName string to use when calling CreateComment
            or ReplyToThread

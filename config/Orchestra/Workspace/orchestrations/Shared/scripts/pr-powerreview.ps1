@@ -154,6 +154,10 @@ function Invoke-PrDiscoveryReader($Request,[switch]$Health,[switch]$Batch) {
         })
         $payload = @{cursor=$cursor['powerReviewCursor'];hints=@($ids | Where-Object { $_ } | Sort-Object -Unique);
             discovery=@{repositories=$rules;query_strategy='targeted';mention_sweep_page_size=[Math]::Clamp([int]$cfg['mentionSweepPageSize'],0,100)}}
+        # Scheduled reads reconcile discussions on a budget. Hints, retries,
+        # sweep pages and changed PRs always force verification. Manual previews
+        # and parity checks request a full scan. Older CLIs ignore this setting.
+        $payload.discovery.adaptive_refresh = !$compare -and !$Batch -and !$Health
         if ($assigned -and $cursor['sweep']) { $payload.sweep = $cursor['sweep'] }
         $argv = @('discover','--cursor-stdin','--channel','orchestra','--mode',$mode,'--org',$cfg.organization,'--project',$cfg.project,'--no-teams')
         if ($Request.config['userUniqueName']) { $argv += @('--expected-user',$Request.config.userUniqueName) }

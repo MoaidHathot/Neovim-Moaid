@@ -104,7 +104,8 @@ local function check_power_review(expected)
 	end
 
 	local pr = require("power-review")
-	assert(vim.deep_equal(require("power-review.config").get().cli.executable, { "dnx", "--yes", "PowerReview", "--" }),
+	local cli = require("power-review.config").get().cli
+	assert(cli.executable == "auto" and cli.persistent and cli.structured,
 		"CLI configuration was not applied before integrations loaded")
 	pr._set_current_session({
 		id = "config-smoke-test", pr_id = 123, pr_title = "Configuration smoke test",

@@ -8,7 +8,7 @@ compatibility: Requires the PowerReview MCP server connected via stdio. Requires
 
 ## Prerequisites
 
-A review session must already be open for the PR. If `GetReviewSession` returns an error, ask the user to open the session first:
+A review session must already be open for the PR. If `GetReviewBrief` reports a missing session, ask the user to open it first:
 
 ```
 powerreview open --pr-url <url> --repo-path <path>
@@ -38,7 +38,7 @@ Review Progress:
 
 ### Step 1: Load the session
 
-Call `GetReviewSession` with the PR URL. This returns:
+Call `GetReviewBrief(prUrl)` first. Pin `iteration.source_commit` to the dispatched revision and stop on a mismatch. Use `GetReviewDelta`, paged `GetDiffHunks`, `GetCodeContext` and `FindRelatedComments` to load relevant context. Only request `GetReviewSession` for necessary details the brief and focused tools do not cover. The full session includes:
 
 - PR title, description, author, branches
 - Current vote status
@@ -118,7 +118,9 @@ Avoid duplicating feedback that already exists in threads. Read existing threads
 
 ### Step 5: Create draft comments
 
-For each finding, call `CreateComment` with:
+Prefer `CreateDraftBatch(prUrl, comments, commit)` for multiple new findings, at most 100 per batch. Supply the reviewed source commit and the exact agent name in each comment's `authorName`; preserve all required body markers. Keep one issue per draft. Count returned `ids`, not tool calls. Check saved drafts before retrying an uncertain operation. Replies still use `ReplyToThread`. Never submit or approve.
+
+For an isolated finding, call `CreateComment` with:
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|

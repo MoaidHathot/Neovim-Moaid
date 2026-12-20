@@ -86,8 +86,7 @@ Response Progress:
    every thread on a busy PR.
 3. Optionally call `ListCommentThreads` if you need the full thread context for
    threads that aren't in the deltas.
-4. Call `GetReviewSession` to understand the PR context (branches, files, iteration,
-   reviewers, work items, and `metadata`).
+4. Use `GetReviewBrief` for branches, iteration, readiness and `metadata`. Fetch targeted `GetCodeContext` ranges, hunks and discussions as needed. Reserve `GetReviewSession` for missing details such as identity. Batch only independent new findings with `CreateDraftBatch` pinned to the reviewed commit; replies still use `ReplyToThread`.
 
 Use session `metadata` when relevant:
 
