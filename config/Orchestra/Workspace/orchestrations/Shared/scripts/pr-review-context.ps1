@@ -36,6 +36,39 @@ function Set-PrPowerReviewSnapshot($Pr, $Session) {
     }
 }
 
+function Get-PrOpenedReviewContext {
+    # The author workflows parse CLI output as PSCustomObject. Forward only
+    # comparison metadata, never the full session or a pin from model output.
+    param([string]$PrUrl, $OpenResult, [switch]$Pin)
+    $session = $OpenResult.PSObject.Properties['session']?.Value
+    if (!$session) { return }
+    $requested = Get-PrLocator $PrUrl
+    $actual = Get-PrLocator $session.pull_request.url
+    if (!$requested -or !$actual -or $requested.key -ne $actual.key -or $requested.id -ne $actual.id) {
+        throw 'PowerReview returned a session for a different PR.'
+    }
+    $source = $session.iteration.source_commit
+    $target = $session.iteration.target_commit
+    if ($source -notmatch '^[0-9a-f]{40}$' -or $target -notmatch '^[0-9a-f]{40}$') {
+        throw 'Cannot verify the opened PR comparison.'
+    }
+    $workspace = $session.PSObject.Properties['workspace']?.Value
+    $context = @{
+        sessionId = $session.id
+        workspace = $workspace
+        sourceCommit = $source
+        targetCommit = $target
+        iterationId = $session.iteration.id
+        snapshot = $null
+    }
+    if ($Pin -and $workspace) {
+        $metadata = @{prUrl=$PrUrl; lastMergeSourceCommitId=$source; targetCommit=$target}
+        Set-PrPowerReviewSnapshot $metadata @{id=$session.id; workspace=$workspace}
+        $context.snapshot = $metadata['powerReviewSnapshot']
+    }
+    return $context
+}
+
 function Get-PrVoteText($Value) {
     switch ([string]$Value) {
         '10' {'Approved'} '5' {'Approved with suggestions'} '0' {'No vote yet'}

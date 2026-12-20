@@ -18,6 +18,19 @@ try {
     $r=New-PrExpertReport $p $outputs $sess $null 'fixture-run';Check (@(($r.content|Where-Object {$_['title'] -eq 'Findings from all six reviewers'}).content).Count -eq 6) 'Missing expert assessments'
     Check (($r|ConvertTo-Json -Depth 50 -Compress).Contains('src/guard.cs')) 'Structured file/line findings lost during rendering'
     $draft=@(($r.content|Where-Object {$_['title'] -eq 'Review Comments'}).content)[0]; Check ($draft.actions.Count -eq 3 -and $draft.content[1].editable -and $draft.content[1].body -eq 'Actual pending comment') 'Missing actionable draft'
+    $sess.workspace='second'
+    $sess.draft_operations['c787238c-63ae-48b2-9e1e-3df13c430f58'].status='Pending'
+    $named=New-PrExpertReport $p $outputs $sess $null 'fixture-run'
+    $pending=@(($named.content|Where-Object {$_['title'] -eq 'Review Comments'}).content)[0]
+    Check (!$pending.content[1].editable -and $pending.actions.Count -eq 1 -and $pending.actions[0].label -eq 'Unapprove') 'Pending draft exposed invalid actions'
+    foreach ($action in @($named.actions) + @($pending.actions)) {
+        if ($action.command.program -ne 'powerreview') { continue }
+        Check ($action.command.args[-2] -eq '--workspace' -and $action.command.args[-1] -eq 'second') 'Action could target the wrong workspace'
+    }
+    $sess.draft_operations['c787238c-63ae-48b2-9e1e-3df13c430f58'].submission_in_progress=$true
+    $uncertain=New-PrExpertReport $p $outputs $sess $null 'fixture-run'
+    $held=@(($uncertain.content|Where-Object {$_['title'] -eq 'Review Comments'}).content)[0]
+    Check (!$held.content[1].editable -and $held.actions.Count -eq 0) 'Uncertain submission exposed mutation controls'
     [IO.File]::WriteAllText((Join-Path $dir 'evidence.json'),(@{pr=$p;outputs=$outputs;full=$true}|ConvertTo-Json -Depth 20)); $whenDone=Select-PrReviewBatch (Page) $null 3 $now.AddMinutes(1); Check (6 -notin $whenDone.items.id) 'Delivered six-expert report was redispatched without an event'
     $outputs.Remove('review-liabadi');$rejected=$false;try{$null=New-PrExpertReport $p $outputs $sess $null 'fixture-run'}catch{$rejected=$true};Check $rejected 'A partial result passed as full review'
     'PASS: six expert evidence, pending draft actions, offer limits, fair retry, lease ownership and exact-revision receipt.'

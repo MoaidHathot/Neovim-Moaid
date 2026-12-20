@@ -26,11 +26,14 @@ function Close-PrReviewLease($Pr,[string]$Owner,[string]$Outcome) {
         }
     } finally {$stream.Dispose()}
 }
-function Get-PrStoredSession([string]$Url) {
+function Get-PrStoredSession([string]$Url, [string]$Workspace) {
     $loc=Get-PrLocator $Url; if (!$loc) { throw 'Invalid PR URL' }
-    $result=Invoke-PrProcess powerreview @('session','--pr-url',$Url,'--path-only') 15
+    $query=@('session','--pr-url',$Url,'--path-only')
+    if ($Workspace) { $query+=@('--workspace',$Workspace) }
+    $result=Invoke-PrProcess powerreview $query 15
     if ($result.Code) { return }; $path=(Read-PrReviewJson $result.Text)?['path']; if (!$path -or ![IO.File]::Exists($path)) { return }
     $session=Read-PrReviewJson ([IO.File]::ReadAllText($path)); $actual=Get-PrLocator $session['pull_request']['url']
+    if ($Workspace -and $Workspace -cne ($session['workspace'] ?? 'default')) { throw 'Mismatched PowerReview workspace' }
     if (!$actual -or $actual.key -ne $loc.key -or $actual.id -ne $loc.id) {throw 'Mismatched PowerReview session identity'}; return $session
 }
 function New-PrReviewAction($Label,$ArgsList,$Style='default',$Confirm=$null) {
@@ -63,26 +66,46 @@ function New-PrExpertReport($Pr,$Outputs,$Session,$Summary=$null,[string]$Origin
     $blocks.Add(@{type='section';title='Findings from all six reviewers';content=$details.ToArray()})
     if ($Pr['reasons']) {$blocks.Add(@{type='keyValue';label='Why this PR was reviewed';pairs=@{Reason=($Pr.reasons -join ', ')}})}
     foreach ($m in @($Pr['mentions']) | Where-Object {$_}) {$blocks.Add(@{type='link';label="Mention in thread $($m.threadId)";url="$url`?discussionId=$([int]$m.threadId)&commentId=$([int]$m.commentId)"})}
+    $workspace = if ($Session) { $Session['workspace'] }
+    if ($Pr['powerReviewWorkspace'] -and $Pr.powerReviewWorkspace -cne ($workspace ?? 'default')) { throw 'Wrong workspace for review delivery' }
     $drafts=[Collections.Generic.List[object]]::new();$ops=if($Session -and $Session['iteration']?['source_commit'] -eq $sha){$Session['draft_operations']}
     if($ops){foreach($key in $ops.Keys){ $d=$ops[$key]; $guid=[guid]::Empty
         if(![guid]::TryParse($key,[ref]$guid) -or $d['operation_type'] -notin 'Comment','Reply' -or $d['status'] -notin 'Draft','Pending' -or !$d['body']){continue}
         $file=Get-PrRelativeFile $d['file_path']; $location=if ($file -and $d['line_start']) {"${file}:$($d.line_start)"} elseif ($file) {$file} elseif ($d['thread_id']) {"Thread $($d.thread_id)"} else {'Pull request'}
         $pairs=@{Reviewer=[string]$d['author_name'];Location=$location;State=[string]$d.status;'Draft ID'=$key}
         if ($file) {$pairs.File=$file}; if ($d['thread_id']) {$pairs['Thread ID']=[string]$d.thread_id}
-        $drafts.Add(@{type='section';title=$location;content=@(@{type='keyValue';label='Details';pairs=$pairs},@{type='markdown';label='Comment';id=$key;editable=$true;body=[string]$d.body});actions=@(
-            (New-PrReviewAction 'Save Edit' @('comment','edit','--pr-url',$url,'--draft-id',$key,'--body',('{{content.'+$key+'}}')) primary),
-            (New-PrReviewAction 'Approve' @('comment','approve','--pr-url',$url,'--draft-id',$key) success),
-            (New-PrReviewAction 'Delete' @('comment','delete','--pr-url',$url,'--draft-id',$key) danger 'Delete this local draft?'))})
+        $editable = $d.status -eq 'Draft' -and !$d['outdated'] -and !$d['submission_in_progress']
+        $buttons = @()
+        if ($d['submission_in_progress']) { $pairs.State='Verify submission' }
+        elseif ($d['outdated']) { $pairs.State='Outdated: inspect anchor' }
+        elseif ($editable) {
+            $buttons = @(
+                (New-PrReviewAction 'Save Edit' @('comment','edit','--pr-url',$url,'--draft-id',$key,'--body',('{{content.'+$key+'}}')) primary),
+                (New-PrReviewAction 'Approve' @('comment','approve','--pr-url',$url,'--draft-id',$key) success),
+                (New-PrReviewAction 'Delete' @('comment','delete','--pr-url',$url,'--draft-id',$key) danger 'Delete this local draft?'))
+        } else {
+            $buttons = @((New-PrReviewAction 'Unapprove' @('comment','unapprove','--pr-url',$url,'--draft-id',$key)))
+        }
+        $drafts.Add(@{type='section';title=$location;content=@(@{type='keyValue';label='Details';pairs=$pairs},@{type='markdown';label='Comment';id=$key;editable=$editable;body=[string]$d.body});actions=$buttons})
     }}
     if(!$drafts.Count){$drafts.Add(@{type='markdown';body='No current local comment drafts are available for this commit. See the six assessments above for findings and existing issues.'})}
     $blocks.Add(@{type='section';title='Review Comments';content=$drafts.ToArray()});$blocks.Add(@{type='link';label='View PR';url=$url})
     $actions=@(@{label='Open PR';style='primary';onSuccess='keep';command=@{type='cli';program='rundll32.exe';args=@('url.dll,FileProtocolHandler',$url)}},
-        (New-PrReviewAction 'Approve All' @('comment','approve-all','--pr-url',$url) success 'Stage all draft comments?'),
-        (New-PrReviewAction 'Submit Review' @('submit','--pr-url',$url) success 'Post pending review operations to Azure DevOps?'),
+        (New-PrReviewAction 'Approve All' @('comment','approve-all','--pr-url',$url) success 'Stage all eligible draft operations in this PR workspace?'),
+        (New-PrReviewAction 'Submit Review' @('submit','--pr-url',$url) success 'Post all pending operations in this PR workspace to Azure DevOps?'),
         (New-PrReviewAction 'Approve PR' @('vote','--pr-url',$url,'--value','approve') success 'Vote to approve this pull request?'),
         (New-PrReviewAction 'Wait for Author' @('vote','--pr-url',$url,'--value','wait-for-author') default 'Set the wait-for-author vote?'),
         (New-PrReviewAction 'Delete All' @('comment','delete-all','--pr-url',$url,'--author','ai') danger 'Remove all AI drafts?'))
     $report=@{type='pr-review-summary';source='pr-code-reviewer';title="Review: $($Pr.title)";subtitle="${verdict} | six automated reviewers | $($sha.Substring(0,10))";severity=$(if($verdict -eq 'needs-work'){'high'}elseif($verdict -eq 'approved'){'low'}else{'medium'});tags=@('code-review','pr-review',$l.repository);content=$blocks.ToArray();actions=$actions}
+    if ($workspace) {
+        $report.content[0].pairs.Workspace = $workspace
+        foreach ($button in $actions) {
+            if ($button.command.program -eq 'powerreview') { $button.command.args += @('--workspace',$workspace) }
+        }
+        foreach ($draft in $drafts) {
+            foreach ($button in $draft['actions']) { $button.command.args += @('--workspace',$workspace) }
+        }
+    }
     Update-PrReportContext $report $Pr $Session
     return $report
 }

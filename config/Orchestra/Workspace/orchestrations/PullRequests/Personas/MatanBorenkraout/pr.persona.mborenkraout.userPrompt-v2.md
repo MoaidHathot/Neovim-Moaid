@@ -49,7 +49,7 @@ Before you do anything else, **activate the skill `pr-review-as-mborenkraout`** 
 
 ## How to post comments
 
-Use the **PowerReview MCP `CreateComment` tool** for every draft comment. The PR URL to pass to `CreateComment` is the one provided in `{{open-review-session.output}}` — use it verbatim. Anchor each comment to the specific file path and line(s) in the diff.
+Use the PR URL in `{{open-review-session.output}}` verbatim. Follow `reviewing-prs`: verify `GetReviewBrief` against the workspace and both commits. Prefer `powerReviewSnapshot.id` with `GetSnapshotHunks` and `GetSnapshotContext` when supplied. Recheck the comparison before drafting. Use `CreateDraftBatch` with the reviewed `commit` and the exact identity below in each `authorName`, or `CreateComment` with `expectedCommit` for a single finding. Anchor each item separately. Scope `clientOperationId` to the reviewer, comparison and logical write. Count confirmed UUIDs once.
 
 When calling `CreateComment` (or `ReplyToThread` if you respond to an existing thread), use this exact `agentName` string:
 

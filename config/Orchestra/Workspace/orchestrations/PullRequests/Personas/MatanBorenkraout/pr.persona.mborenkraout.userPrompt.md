@@ -44,7 +44,7 @@ when calling PowerReview tools)
 
 Extract the **PR URL** and the **agentName** from the review session
 payload above. Use the PR URL verbatim when calling PowerReview's
-`CreateComment` tool, and use the **exact** agentName string
+`GetReviewBrief` tool. Verify the workspace and both commits, use `powerReviewSnapshot.id` with `GetSnapshotHunks` and `GetSnapshotContext` when available, and use the **exact** agentName string
 `mborenkraout` when calling `CreateComment` or `ReplyToThread`.
 
 ## What to do
@@ -61,9 +61,9 @@ payload above. Use the PR URL verbatim when calling PowerReview's
    - never speculative domain opinions the persona evidence does not
      support.
 3. If you find meaningful issues, leave **draft comments** via the
-   PowerReview MCP `CreateComment` tool. For each comment:
+   PowerReview MCP `CreateDraftBatch` tool with `commit` and per-item `authorName`, or `CreateComment` with `expectedCommit` for a single finding. Use independent `clientOperationId` values scoped to reviewer, comparison and logical action. For each comment:
    - Pass the PR URL from the review session data.
-   - Pass `agentName: "mborenkraout"` exactly.
+   - Pass `agentName: "mborenkraout"` for single tools, or `authorName: "mborenkraout"` per batch item.
    - Keep **one issue per comment** — do not bundle multiple concerns
      into a single comment.
    - Cite the specific **file path** and **line number(s)** the
@@ -97,7 +97,7 @@ single JSON object shaped exactly like this and nothing else:
 Field rules:
 - `reviewer`: always the string `"Matan Borenkraout"`.
 - `commentsLeft`: the actual number of draft comments created via
-  PowerReview `CreateComment` in this run (may be `0`).
+  PowerReview in this run, counting each newly confirmed draft UUID once (may be `0`).
 - `criticalIssues`: count of comments you consider blocking
   (correctness, security, data-integrity). Must be `<= commentsLeft`.
 - `outOfScope`: `true` if the PR's subject matter falls outside this

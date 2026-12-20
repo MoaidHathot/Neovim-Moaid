@@ -339,8 +339,12 @@ steps:
            realistically raise
          - leave draft comments only if meaningful issues are found
          - treat zero comments as valid when there is nothing substantive to add
-         - use the PR URL from the review session data for GetReviewBrief,
-           then load relevant hunks, GetCodeContext ranges and threads
+         - apply reviewing-prs using only the current session URL, match
+           GetReviewBrief to the workspace and both dispatched commits,
+           prefer powerReviewSnapshot.id with GetSnapshotHunks and GetSnapshotContext
+           when available, and recheck the live comparison before drafting
+         - use GetCommentLocations for context only and independent clientOperationId
+           values scoped to reviewer, comparison and logical action across retries
          - use CreateDraftBatch for multiple new findings, with the reviewed
            commit and each comment's authorName set to the exact agentName;
            count confirmed draft IDs, preserve markers and use CreateComment for singles

@@ -268,10 +268,10 @@ steps:
           }
         }
         $prNewCommentThreadIds = if ($pr) { Get-OptionalProperty $pr 'newCommentThreadIds' } else { $null }
-        if ($prNewCommentThreadIds) { $threadIds = @($threadIds + @($prNewCommentThreadIds)) | Select-Object -Unique }
+        if ($prNewCommentThreadIds) { $threadIds = @(($threadIds + @($prNewCommentThreadIds)) | Select-Object -Unique) }
         $prCommentEvents = if ($pr) { Get-OptionalProperty $pr 'commentEvents' } else { $null }
         if ($prCommentEvents) {
-          $threadIds = @($threadIds + @($prCommentEvents | ForEach-Object { Get-OptionalProperty $_ 'threadId' })) | Where-Object { $_ } | Select-Object -Unique
+          $threadIds = @(($threadIds + @($prCommentEvents | ForEach-Object { Get-OptionalProperty $_ 'threadId' })) | Where-Object { $_ } | Select-Object -Unique)
         }
 
         $prUrl = $prUrlInput
@@ -295,12 +295,12 @@ steps:
           creationDate = if ($pr) { Get-OptionalProperty $pr 'creationDate' } else { $null }
           sourceRefName = if ($pr) { Get-OptionalProperty $pr 'sourceRefName' } else { $null }
           targetRefName = if ($pr) { Get-OptionalProperty $pr 'targetRefName' } else { $null }
-          reviewers = if ($pr) { Get-OptionalProperty $pr 'reviewers' } else { @() }
+          reviewers = @(Get-OptionalProperty $pr 'reviewers' | Where-Object { $null -ne $_ })
           iterationId = if ($pr) { Get-OptionalProperty $pr 'iterationId' } else { $null }
           url = $prUrl
           prUrl = $prUrl
           targetThreadIds = @($threadIds)
-          inputCommentEvents = if ($prCommentEvents) { $prCommentEvents } else { @() }
+          inputCommentEvents = @($prCommentEvents | Where-Object { $null -ne $_ })
           dispatchMode = $mode
           forceProcess = $forceProcess
         } | ConvertTo-Json -Compress -Depth 20
@@ -323,6 +323,7 @@ steps:
         # to `powerreview open`. Defines functions only; deliberately does
         # not call Set-StrictMode, which would apply to this scope.
         . '{{vars.sharedScriptsDir}}/pr-repos.ps1'
+        . '{{vars.sharedScriptsDir}}/pr-review-context.ps1'
 
         # Strict-safe optional property accessors (see normalize-comment-request).
         function Get-OptionalProperty {
@@ -426,6 +427,8 @@ steps:
         }
 
         $openResult = Invoke-PowerReviewOpen -PrUrl $request.prUrl
+        $context = Get-PrOpenedReviewContext -PrUrl $request.prUrl -OpenResult $openResult
+        $request | Add-Member -NotePropertyName powerReviewContext -NotePropertyValue $context -Force
         $request | Add-Member -NotePropertyName powerReviewOpenStatus -NotePropertyValue 'opened-or-refreshed' -Force
         $request | Add-Member -NotePropertyName powerReviewOpenedAt -NotePropertyValue ([DateTimeOffset]::UtcNow.ToString('o')) -Force
         $request | Add-Member -NotePropertyName powerReviewOpenPrUrl -NotePropertyValue $openResult.prUrl -Force
@@ -465,7 +468,8 @@ steps:
 
       Steps:
       1. Use Zakira.Exchange get_memory with the PR ID as key to retrieve stored comment-response state.
-      2. Use PowerReview MCP tools as needed to sync/read current session, threads, replies, drafts, proposals, and PR metadata.
+      2. Apply responding-to-comments in triage-only mode. Call GetReviewBrief with powerReviewOpenPrUrl. Match URL and, when supplied, powerReviewContext.sessionId, workspace, sourceCommit and targetCommit. Use SyncThreads with freshness="force-refresh" for explicit notifications or target IDs, otherwise freshness="prefer-cached", maxAge=30. Check warning and observed_at, then recheck the brief. A mismatch or incomplete observation is a failure to retry, not a successful empty dispatch.
+         Use GetNewReplies(scope="all") even when deltas is empty. Page ListUnresolvedThreads for coverage and use ListCommentThreads for current drafts (draft_operations[].id and .operation). Match the exact thread/comment, edit time and later author replies, not overlapping lines. Do not create drafts or call AcknowledgeReplies in dispatch.
       3. Identify reviewer comments needing response. Prefer explicit targetThreadIds when provided; otherwise inspect all Active/Pending threads.
       4. Compare candidates against processedCommentCursors and legacy processedThreadIds. A processedThreadIds match should not suppress a newer comment in the same thread.
       5. Apply the decision rules from the system prompt.

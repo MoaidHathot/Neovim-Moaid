@@ -1,5 +1,15 @@
 # PR discovery and ActionView
 
+## Using PowerReview 0.28
+
+The reviewer, comment dispatcher and responder load the shared [PowerReview skills](../../skills/powerreview/reviewing-prs/SKILL.md) and [MCP signatures](../../skills/powerreview/reviewing-prs/references/TOOLS.md). Use compatible 0.28+ CLI and MCP hosts in the same workspace. The unversioned launchers use the machine's configured feeds.
+
+- `pr-code-reviewer` supplies a verified Git path (`reviewSnapshot`) and an optional factual snapshot (`powerReviewSnapshot.id`). The six reviewers can read the same comparison independently. They keep their own markers and IDs. Retries reuse the same `clientOperationId` for the same input only.
+- `pr-comment-dispatcher` passes compact session context to triage. `pr-comment-responder` independently verifies its own open result, optionally pins code, and checks live discussions before creating replies or proposals. Zakira cursors follow confirmed handling. PowerReview's unread watermarks are separate.
+- Reviews and replies use the original operation UUIDs. A code location is a presentation aid. Named-workspace actions target the originating workspace. Proposal approval must use the inspected tip. The report outbox and workflow lease remain Orchestra's delivery and scheduling records.
+
+Offline checks: `tests/test-pr-snapshot.ps1`, `tests/test-review-context.ps1`, `tests/test-review-delivery.ps1` and `tests/test-pr-cards.ps1` use fixtures and do not require a real PR.
+
 ## PowerReview discovery bridge
 
 PowerReview 0.22+ overlaps independent list queries and uses adaptive discussion refresh on scheduled reads. Incoming mail IDs, pending retries, rotating sweep pages, new PRs and changed metadata always trigger verification. The oldest due background discussions are revisited first. An unchanged commit alone never rules out a new mention. Manual and shadow passes continue to request full verification. Earlier versions ignore the adaptive policy flag.

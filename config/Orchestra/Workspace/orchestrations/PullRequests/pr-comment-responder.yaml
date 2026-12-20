@@ -231,6 +231,7 @@ steps:
         # to `powerreview open`. Defines functions only; deliberately does
         # not call Set-StrictMode, which would apply to this scope.
         . '{{vars.sharedScriptsDir}}/pr-repos.ps1'
+        . '{{vars.sharedScriptsDir}}/pr-review-context.ps1'
 
         # Strict-safe optional property accessors. Reading $obj.Foo on a parsed
         # JSON object that does not have a `Foo` property throws under
@@ -347,19 +348,23 @@ steps:
         }
 
         $openResult = Invoke-PowerReviewOpen -PrUrl $prUrl
+        $context = Get-PrOpenedReviewContext -PrUrl $prUrl -OpenResult $openResult -Pin
         $prCreatedBy = Get-OptionalProperty $pr 'createdBy'
         [pscustomobject]@{
           prId = $prId
           prTitle = Get-OptionalProperty $pr 'title'
           prUrl = $prUrl
           powerReviewOpenPrUrl = $openResult.prUrl
+          powerReviewContext = $context
+          powerReviewSnapshot = if ($context) { $context.snapshot } else { $null }
           author = if ($prCreatedBy) { $prCreatedBy } else { Get-OptionalProperty $pr 'author' }
           iterationId = Get-OptionalProperty $pr 'iterationId'
           sourceRefName = Get-OptionalProperty $pr 'sourceRefName'
           targetRefName = Get-OptionalProperty $pr 'targetRefName'
           processReason = Get-OptionalProperty $pr 'processReason'
-          commentEvents = Get-OptionalProperty $pr 'commentEvents'
-          newCommentThreadIds = Get-OptionalProperty $pr 'newCommentThreadIds'
+          # Function return values are pipeline-enumerated; retain arrays even for a single event.
+          commentEvents = @(Get-OptionalProperty $pr 'commentEvents' | Where-Object { $null -ne $_ })
+          newCommentThreadIds = @(Get-OptionalProperty $pr 'newCommentThreadIds' | Where-Object { $null -ne $_ })
           existingZakiraState = Get-OptionalProperty $pr 'existingZakiraState'
           existingPowerReviewSession = Get-OptionalProperty $pr 'existingPowerReviewSession'
           agentName = 'PR Author Assistant'
@@ -392,7 +397,7 @@ steps:
       {{open-review-session.output}}
 
       Steps:
-      1. Use PowerReview MCP tools as needed to understand the PR title, description, linked work items, current threads, and targeted comment events
+      1. Use GetReviewBrief and GetPullRequestDescription for the current PR and linked work items. Read only targeted discussions, using GetSnapshotDiscussions when an appropriate powerReviewSnapshot.id is supplied. This step is read-only; the responder owns live checks and drafts.
       2. Ask WorkIQ for emails, meetings, Teams messages, or documents only when they are likely to help answer the targeted comments
       3. Cross-reference discussions with the PowerReview PR/work item context
 
@@ -407,6 +412,8 @@ steps:
         "relevantQuotes": ["direct quotes from discussions that could be cited in comment responses"]
       }
     mcps: [workiq, powerreview]
+    skillDirectories:
+      - "{{vars.skillsDirPowerReview}}"
     retry:
       maxRetries: 2
       backoffSeconds: 10
@@ -456,7 +463,7 @@ steps:
 
       ### For code fixes:
       1. First use the code-context-reader subagent to understand the code around the comment
-      2. Then delegate to the code-fixer subagent with the thread details, file path, line numbers, the reviewer's comment, and code context
+      2. Pass both readers and the single code-fixer the verified URL, workspace, commit pair, optional powerReviewSnapshot.id, exact thread/comment IDs, file, side and range. Assign the fix reply's clientOperationId to the code-fixer only.
       3. The code-fixer will handle: PrepareFixWorktree, CreateFixBranch, make changes, commit, ReplyToThread, CreateProposal
       4. Record the returned proposalId and replyDraftId
 
@@ -517,7 +524,8 @@ steps:
       {{workiq-context.output}}
 
       Process EVERY commentEvent in the prData -- do not skip any unless PowerReview now shows a later author/AI response or draft operation already addresses it:
-      1. Read the event and use PowerReview MCP tools to load its current thread context, drafts, and PR/work item metadata when useful
+      1. Apply responding-to-comments. Bind GetReviewBrief to powerReviewOpenPrUrl and the opened powerReviewContext (sessionId, workspace, sourceCommit, targetCommit). Force a new SyncThreads(freshness="force-refresh") observation for this targeted batch. Recheck the brief after synchronization and before writing. Record an error and leave the event retryable on a comparison mismatch or missing live data.
+         GetNewReplies and ListCommentThreads supply live records, including draft_operations[].id and .operation. Match explicit thread and comment IDs and inspect later replies. Use GetCommentLocations and GetDiscussionContext for coordinates only. Use powerReviewSnapshot.id with GetSnapshotContext and GetSnapshotHunks for pinned code if available; otherwise verify focused reads against the same comparison. A snapshot cannot establish that a response is still needed.
       2. Consider PowerReview PR metadata, work item requirements, and organizational discussions for relevant context
       3. If the code context is not clear from the event/thread, use the code-context-reader subagent to read surrounding code or targeted diffs
       4. Decide the appropriate action (reply, code fix, won't fix, by-design, fixed, or acknowledge)
@@ -533,6 +541,7 @@ steps:
       Write responses as if you are the PR author ('{{vars.authorName}}'). Be professional, acknowledge valid feedback, and provide clear explanations.
 
       IMPORTANT: When calling ReplyToThread, CreateComment, or any PowerReview tool that accepts agentName, always pass agentName: "PR Author Assistant".
+      Give each reply, status or reaction a stable clientOperationId per reviewer, PR comparison, thread, comment, event version and action. Reuse it only for the identical logical write. Pass the assigned key and comparison to a single delegated writer for a fix reply. Check GetReviewTimeline, live drafts and ListProposals on uncertain results. Do not advance shared unread watermarks: Zakira cursors are recorded after delivery.
       IMPORTANT: Do not update remote thread status or reactions directly. Use PowerReview draft operations (DraftThreadStatusChange or DraftCommentReaction) so the user can approve them before submit.
     mcps: [powerreview]
     reasoningLevel: Max
@@ -548,14 +557,16 @@ steps:
           You are a code context analyst with access to the repository through PowerReview MCP file access tools. Your job is to read and analyze code files to help the coordinator understand the context around reviewer comments.
 
           Use these tools:
-          - ReadFile: to read file contents (supports offset/limit for large files)
+          - GetSnapshotContext and GetSnapshotHunks: read the supplied immutable comparison when available
+          - GetDiscussionContext: use a location ID from GetCommentLocations for surrounding code and individual comments
+          - GetCodeContext and ReadFile: use focused reads from the matching current comparison
           - ListRepositoryFiles: to discover project structure and find related files
           - GetFileDiff: to see the full diff for a specific file
 
           The PR URL is available in the data passed to your parent agent. Use it with all PowerReview tool calls.
 
           When asked about a specific file and line range:
-          1. Read the file using ReadFile, including at least 40 lines before and 40 lines after the commented area for context
+          1. Verify GetReviewBrief against the supplied comparison. Start with the commented range and expand only as needed. For deleted lines use the left side. Report unavailable or mismatched code to the coordinator.
           2. Identify and read related files: interfaces implemented, base classes, callers of modified methods, corresponding test files
           3. Use ListRepositoryFiles to discover the project structure around the changed file (list the directory to see sibling files)
           4. Understand the design intent: why is the code written this way? What patterns does it follow?
@@ -589,21 +600,20 @@ steps:
              Call PrepareFixWorktree(prUrl) to get the isolated fix worktree path.
 
           2. **Create a fix branch** for this specific thread:
-             Call CreateFixBranch(prUrl, threadId) to create a branch named powerreview/fix/thread-{threadId}.
+             First check ListProposals and GetProposalContext for an existing fix. Call CreateFixBranch(prUrl, threadId) only for a new fix. Use the returned branch and worktree_path verbatim. Verify the branch, intended base commit and clean state; stop on conflicting edits. Serialize changes to a shared fix worktree.
 
           3. **Read the current code**:
-             Call ReadFile(prUrl, filePath) to see the exact current state of the file in the worktree.
+             Use GetSnapshotContext with the parent's verified snapshot ID when available, or ReadFile for pinned source. Inspect the file in the returned fix worktree separately for actual branch changes.
 
           4. **Make the code changes**:
              Use your file editing tools to modify the file(s) in the worktree path returned by PrepareFixWorktree.
              Be surgical -- change only what is needed to address the reviewer's comment.
 
           5. **Commit the changes**:
-             Run git add and git commit in the worktree directory.
+             Stage only the intended paths, inspect the staged diff and commit in the fix worktree. Do not push.
 
           6. **Create a draft reply**:
-             Call ReplyToThread(prUrl, threadId, body, agentName: "PR Author Assistant") explaining what was fixed and why.
-             Note the returned draft id (UUID).
+             Recheck GetReviewBrief and the live thread. Call ReplyToThread with the assigned clientOperationId and agentName "PR Author Assistant". Describe the proposed change. Use its returned id as replyDraftId.
 
           7. **Register the proposal**:
              Call CreateProposal(prUrl, threadId, branchName, description, filesChanged, replyDraftId, agentName: "PR Author Assistant").
@@ -611,11 +621,12 @@ steps:
              - description: clear explanation of the fix
              - filesChanged: comma-separated list of modified files
              - replyDraftId: the UUID from step 6
+             - Capture the returned id as proposalId. CreateProposal is not idempotent. Inspect ListProposals and GetProposalContext before considering a retry.
 
           Return the results as JSON:
           {
             "threadId": <id>,
-            "branchName": "powerreview/fix/thread-<id>",
+            "branchName": "<exact branch returned by CreateFixBranch>",
             "filesChanged": ["list of modified files"],
             "proposalId": "proposal UUID",
             "replyDraftId": "reply draft UUID",
@@ -693,11 +704,11 @@ steps:
       Follow the 'creating-comment-response-actionview-entry' skill to build the entry. Ensure the entry satisfies all required blocks from the template above. Key steps:
 
       1. Call GetReviewBrief for PR metadata (title, URL, source/target branches, author). Fetch only needed hunks, ranges and threads; use GetReviewSession only for missing details.
-      2. Call ListCommentThreads to get all threads, draft replies, and draft operations with their UUIDs
-         Include still-pending replies, operations and proposals from earlier runs. This component replaces its previous snapshot; keep their editable UUIDs and approval actions until PowerReview says they are no longer pending.
+      2. Call ListCommentThreads without a file filter and select draft_operations[].operation by type, thread_id, comment_id and the returned UUID in draft_operations[].id. Preserve all independent members, even in one location.
+         Include outstanding replies, operations and proposals from earlier runs. This component replaces its previous snapshot. Preserve UUIDs, distinguish Draft from Pending, and offer only actions valid for the current state.
       3. Call ListProposals to get all proposals with their UUIDs
-      4. For file/line-specific addressed comments, call GetFileDiff only when targeted context is useful for the optional Code Context block
-      5. For each proposal, call GetProposalDiff to get the proposed fix diff
+      4. Prefer GetCommentLocations and GetDiscussionContext for optional targeted code context. Do not group by inferred meaning.
+      5. For each proposal, use GetProposalContext for pinned tip, validation, linked reply and diff. Bind human approval to the inspected tip with --tip.
       6. Build the entry with type 'pr-comment-response', source '{{orchestration.name}}'
       7. Include:
          - Alert block if there were errors processing any comments
@@ -706,10 +717,10 @@ steps:
          - Comment Responses section with one nested section PER addressed comment containing:
            a) Details keyValue (Thread ID, Commenter, File, Lines, Action, Agent, Reply Draft ID, Draft Operation ID, Draft Operation Type, Proposal ID)
            b) Original Comment markdown (the reviewer's comment as blockquote)
-           c) AI Response markdown (the draft reply text) with `id` = the reply draft UUID and `editable: true` so the user can revise it in the dashboard
+           c) AI Response markdown with id = the reply draft UUID. Only unapproved, current drafts can be editable.
            d) Code Context code block (optional: targeted diff hunk around the commented lines, language: diff)
            e) Proposed Fix code block (if code fix: the proposal diff, language: diff)
-           f) Per-response actions: Save Edit + Approve Reply + Delete Reply when a reply draft exists (Save Edit runs `powerreview comment edit --draft-id <uuid> --body \{{content.<uuid>}}`, referencing the AI Response block by its id); Approve Operation + Delete Operation when a draft status/reaction operation exists; Approve Proposal + Reject Proposal only for code fixes
+           f) For an editable Draft reply, Save Edit + Approve Reply + Delete Reply (Save Edit uses `powerreview comment edit --draft-id <uuid> --body \{{content.<uuid>}}`). Offer Approve/Delete Operation only for Draft actions. Approve Proposal with --tip and Reject Proposal are for applicable Draft fixes only. No mutations for uncertain, outdated or submitted items.
          - Optional Proposed Code Fixes section (table listing all proposals)
          - Summary markdown
          - View PR link (REQUIRED)
@@ -724,12 +735,13 @@ steps:
       Use short-display copy cells for IDs and a link cell for PR URL, preserving the full underlying values.
       Render unified proposal diffs as `diff` blocks. Keep the reply and its actions together.
       Add `effect` text distinguishing approval of a local draft/proposal from submitting pending operations remotely.
-      Do not change any button command, draft UUID, parameter or editable content reference.
+      Bind every PowerReview command to the verified PR URL and workspace, using --workspace for named workspaces. Keep UUIDs and editable content references exact. Describe workspace-wide bulk effects accurately. Never execute these human actions yourself.
 
       Save the JSON using orchestra_save_file. Output ONLY the raw JSON.
     mcps: [powerreview]
     skillDirectories:
       - "{{vars.skillsDirActionView}}"
+      - "{{vars.skillsDirPowerReview}}"
 
   - name: submit-action-view-entry
     type: Script
@@ -759,9 +771,9 @@ steps:
 
       Steps:
       1. First, call get_memory with the PR ID as key to retrieve any existing state (including existing processedCommentCursors and legacy processedThreadIds)
-      2. Build processed cursors from respond-to-comments.responses[*].processedCursor. If a response lacks processedCursor, derive one from threadId, commentId, commentCreatedAt, and commenter in the response/event.
+      2. Build processed cursors only for confirmed successful responses. Never derive a cursor for a failed, skipped, superseded or uncertain event. If a successful response lacks processedCursor, use its verified threadId, commentId, commentCreatedAt and commenter.
       3. Merge cursors by threadId plus latestCommentId/latestCommentCreatedAt, preserving older distinct cursors but replacing duplicates.
-      4. Also maintain legacy processedThreadIds as the union of existing processedThreadIds and this run's response thread IDs.
+      4. Also maintain legacy processedThreadIds as the union of existing processedThreadIds and only the successfully handled thread IDs.
       5. If respond-to-comments.errors is non-empty, set status to 'failed'; otherwise set status to 'idle'.
       6. Update Zakira.Exchange using edit_memory (or create_memory if no entry exists):
           - key: the PR ID
