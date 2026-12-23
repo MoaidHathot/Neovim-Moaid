@@ -72,6 +72,11 @@ return {
 				enabled = false, -- disable automatic next edit suggestions
 			},
 			cli = {
+				-- Sidekick checks for lowercase .exe. A bare name can resolve to .EXE
+				-- and fall back to cmd.exe, which drops PATH above 8191 characters.
+				tools = vim.fn.has("win32") == 1 and vim.fn.executable("opencode.exe") == 1 and {
+					opencode = { cmd = { "opencode.exe" } },
+				} or nil,
 				mux = {
 					backend = "zellij",
 					enabled = false,

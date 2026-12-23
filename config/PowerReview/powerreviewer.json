@@ -1,0 +1,18 @@
+{
+  "default_profile": "default",
+  "profiles": {
+    "default": {
+      "budget": {
+        "seconds": 7200,
+        "agent_seconds": 2400,
+        "parallelism": 3
+      },
+      "agents": {
+        "default": {
+          "model": "gpt-6.3-astra",
+          "effort": "xhigh"
+        }
+      }
+    }
+  }
+}

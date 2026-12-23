@@ -1,0 +1,18 @@
+{
+	"mcp": {
+		"enghub": {
+			"type": "http",
+			"url": "https://mcp.eng.ms",
+			"auth": {
+				"type": "InteractiveBrowser",
+				"deferConnection": true,
+				"azureAd": {
+					"clientId": "${VSCODE_CLIENT_ID}",
+					"tenantId": "${CORP_TENANT_ID}",
+					"redirectUri": "http://localhost:12804/",
+					"scopes": ["api://29f3c95d-3262-44e4-b1c4-de5ba513b6c0/access_as_user"]
+				}
+			}
+		}
+	}
+}

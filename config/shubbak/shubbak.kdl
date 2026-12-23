@@ -872,14 +872,14 @@ bar {
     //
     // The date and the time are separate sources so the bar can set them apart:
     // the date quiet, in the text face, and the time in the mono face every number
-    // on the bar uses. Seattle keeps only its day - the name already says which
-    // side of midnight it is on, and the date beside it was the same twice.
+    // on the bar uses. Seattle's date and time share one source so both follow
+    // Pacific time when the two cities are on different calendar days.
     //
     // `timezone` accepts a Windows id ("Pacific Standard Time") or an IANA one
     // ("America/Los_Angeles").
     source "clock"   kind="time" format="HH:mm" interval=500
     source "date"    kind="time" format="ddd d MMM" interval=1000
-    source "seattle" kind="time" format="ddd HH:mm" interval=500 timezone="America/Los_Angeles"
+    source "seattle" kind="time" format="ddd d MMM HH:mm" interval=500 timezone="America/Los_Angeles"
 
     // The input language of whichever window is in front, as a two-letter code.
     // Per window rather than per system, because that is what decides what typing

@@ -117,13 +117,22 @@
 			},
 			"enghub": {
 				"disabled": true,
-				"type": "remote",
-				"url": "https://mcp.eng.ms",
-				"oauth": {
-					"client_id": "{env:VSCODE_CLIENT_ID}",
-					"redirect_uri": "http://localhost:12804/",
-					"scope": "api://29f3c95d-3262-44e4-b1c4-de5ba513b6c0/access_as_user",
-					"auth_server_metadata_url": "https://login.microsoftonline.com/{env:CORP_TENANT_ID}/v2.0/.well-known/openid-configuration"
+				"type": "local",
+				"cwd": "{env:XDG_CONFIG_HOME}/opencode",
+				"command": [
+					"dnx",
+					"McpProxy@1.22.0",
+					"--yes",
+					"--",
+					"--config",
+					"enghub.mcp-proxy.json"
+				],
+				"environment": {
+					"Logging__Console__LogToStandardErrorThreshold": "Trace"
+				},
+				"protocol": "legacy",
+				"timeout": {
+					"catalog": 120000
 				}
 			},
 			"zakira-recall": {
