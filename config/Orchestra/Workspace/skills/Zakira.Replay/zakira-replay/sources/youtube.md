@@ -17,7 +17,7 @@ zakiraReplayVersion: 0.10.1+
 
 # YouTube
 
-The happy path. yt-dlp resolves YouTube URLs directly to a media URL ffmpeg can seek into. The default `--capture-mode auto` (0.14+) tries yt-dlp first and falls back to browser on failure; for YouTube that means yt-dlp wins immediately, so no flags are needed. Captions are auto-discovered from the watch page; the default `--caption-languages auto` unions the source's primary language with English and any manually-uploaded sidecars.
+The happy path. yt-dlp resolves YouTube URLs directly to a media URL ffmpeg can seek into. The default `--capture-mode auto` (0.14+) tries yt-dlp first and falls back to browser on failure; for YouTube that means yt-dlp wins immediately, so no flags are needed. The default `--caption-languages auto` prefers manual subtitles in the source language, then original automatic captions, with other uploads and English as fallbacks.
 
 ## What works
 
@@ -57,7 +57,7 @@ dnx Zakira.Replay analyze "https://www.youtube.com/watch?v=<id>" `
   --cookies-from-browser edge
 ```
 
-Auto-generated captions are excluded from `--caption-languages auto` by design (they're inferences, not facts). To opt in to a specific auto-translation:
+To request a specific language, including an auto-translation:
 
 ```pwsh
 zakira-replay transcribe "https://www.youtube.com/watch?v=<id>" --caption-languages es
@@ -88,7 +88,7 @@ zakira-replay frames "https://youtu.be/<id>" --at "00:01:23,00:04:56"
 
 ## Known limitations
 
-- **Auto-generated captions are not in `--caption-languages auto`.** This is deliberate — they're machine inferences, not transcriptions of what was actually spoken. Read `metadata.json::availableSubtitleLanguages` to see which languages have `hasManual: true` vs `hasAuto: true` only, and pass the language explicitly when you want auto.
+- **A plain language code can select a translation from a dub.** For example, `en-orig` identifies original English captions, while `en` can request a translation. Check `metadata.json::availableSubtitleLanguages` for exact codes and the `hasManual` / `hasAuto` flags.
 - **DRM-protected / pay-per-view content cannot be captured.** yt-dlp returns no media URL.
 - **Region-locked content needs a cookie/proxy.** `--cookies-from-browser` for a logged-in session; pipeline-level proxy is not exposed (set `HTTP_PROXY` env vars yt-dlp reads).
 - **Live streams**: not first-class. The pipeline treats them as VOD; if the stream is still active, capture will time out or grab whatever's been DVR-buffered.
@@ -97,7 +97,9 @@ zakira-replay frames "https://youtu.be/<id>" --at "00:01:23,00:04:56"
 
 None — YouTube uses only the standard pipeline warning codes:
 
-- `TRANSCRIPT_NOT_FOUND_NO_STT` (warning): no captions for this video. Retry with `--stt --allow-media-download`.
+- `CAPTIONS_RATE_LIMITED`: YouTube returned HTTP 429 on a caption request and no alternate track succeeded. Retry later or use `--stt`.
+- `CAPTIONS_DOWNLOAD_FAILED`: the caption download failed or yielded no usable text. Inspect the message for details.
+- `TRANSCRIPT_NOT_FOUND_NO_STT` (warning): no matching captions were extracted. Retry with `--stt --allow-media-download`.
 - `MEDIA_URL_UNRESOLVED` (info): yt-dlp couldn't resolve (age-gated, private, removed). Retry with `--cookies-from-browser`.
 
 ## Gotchas
