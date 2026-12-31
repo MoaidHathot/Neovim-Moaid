@@ -3,9 +3,11 @@
   "profiles": {
     "default": {
       "budget": {
-        "seconds": 7200,
-        "agent_seconds": 2400,
-        "parallelism": 3
+        "max_agents": 512,
+        "max_tools": 1024,
+        "seconds": 14400,
+        "agent_seconds": 4800,
+        "parallelism": 4
       },
       "agents": {
         "default": {
