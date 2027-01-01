@@ -1,0 +1,78 @@
+// Weno • KDL 2. Save to reload. Paths and shortcuts are documented in docs/configuration.md.
+appearance {
+    theme "system"              // system, dark, light
+    accent "#8064E9"
+    layout "spotlight"          // spotlight, compact, shelf
+    position "monitor"          // monitor, caret, cursor, window, fixed
+    width 790
+    height 554
+    font "Segoe UI Variable Text"
+    font-size 14
+    language "auto"             // UI culture: auto, en, ar, he, …
+    direction "auto"            // auto, rtl, ltr. Each clip also has its own direction.
+    preview #true
+    vim #false
+    motion #true
+}
+history {
+    retention "unlimited"       // or "30d", "365d", …
+    max-items 0                   // 0 disables a limit
+    max-mb 0
+    max-clip-mb 64
+    trash-days 7
+    deduplicate #true
+    reorder-on-paste #false
+    snapshot-mb 0                // automatic local file snapshots up to this size
+    index-documents #false
+    ocr #false
+    // sync-folder #"C:\Shared\Weno"#   // optional, encrypted on-demand exchange of saved items
+    // device "laptop"
+}
+search {
+    fuzzy #true
+    normalize-arabic #true
+    search-image-text #true
+}
+privacy {
+    exclude-app "KeePass"
+    exclude-app "KeePassXC"
+    exclude-app "1Password"
+    exclude-app "Bitwarden"
+    detect-sensitive #true
+    hide-on-share #false
+    windows-hello #false           // optional UI gate on startup and session lock
+    // exclude-pattern "^confidential:"
+}
+keybindings {
+    bind "Ctrl+Grave" "toggle"
+    bind "Ctrl+Shift+Grave" "library"
+    // recents "Ctrl+Alt"           // 1..9,0; 0 is tenth
+    // bind "Ctrl+Alt+Q" "register:work/email"
+    // bind "Ctrl+Alt+Shift+Q" "store:work/email"
+    // bind "Ctrl+Alt+V" "next"
+    // bind "Ctrl+Alt+U" "recipe:Clean URL"
+    // local "F3" "preview"
+}
+paste {
+    restore-registers #false
+    restore-delay-ms 1800
+    // target "myterminal.exe" "ctrl+shift+v"
+}
+automation {
+    access "off"                 // off, shared, full. Applies to local content commands.
+    mcp #false                     // MCP can only see entries explicitly shared by you
+    // local-model "llama3.2"       // optional Ollama commands; explicit selections only
+    // embedding-model "embeddinggemma"  // ~ search on up to 200 shared entries
+}
+smart "Links this week" "type:url after:7d"
+smart "Screenshots" "type:image"
+smart "Commands" "type:command"
+recipe "Clean URL" "clean-url"
+recipe "Code block" "dedent" "fence"
+recipe "Tidy list" "trim-lines" "unique" "bullets"
+template "Follow up" "Hello {{name}},\n\nFollowing up about {{project}} on {{date}}."
+dynamic "today" "date"
+dynamic "id" "guid"
+dynamic "last-link" "type:url"
+// rule "Documentation" app="msedge" pattern="^https://learn.microsoft.com" tag="docs" collection="Work"
+// filter "My filter" #"C:\Tools\my-filter.exe"# "--stdin"
