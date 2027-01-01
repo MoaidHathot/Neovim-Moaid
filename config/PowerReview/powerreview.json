@@ -18,5 +18,15 @@
     "azdo": {
       "api_version": "7.1"
     }
+  },
+  "discovery": {
+    "repositories": [
+      {
+        "organization": "msazure",
+        "project": "One",
+        "repository": "Azure-Network-Security-Posture",
+        "scope": "all"
+      }
+    ]
   }
 }
